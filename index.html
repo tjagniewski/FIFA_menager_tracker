@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="pl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>FC Career Tracker</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header class="top">
+  <h1>⚽ <span id="club"></span><small>Career Tracker</small></h1>
+  <nav>
+    <button data-act="tab" data-tab="dash">Pulpit</button>
+    <button data-act="tab" data-tab="add">Dodaj mecz</button>
+    <button data-act="tab" data-tab="hist">Historia</button>
+    <button data-act="tab" data-tab="players">Zawodnicy</button>
+    <button data-act="tab" data-tab="squad">Kadra</button>
+  </nav>
+</header>
+<main>
+  <div id="backup"></div>
+  <div id="filters"></div>
+  <div id="view"></div>
+</main>
+<dialog id="dlg"><div id="dlgBody"></div></dialog>
+<div id="tip" role="tooltip" hidden></div>
+<div id="toast" role="status" hidden></div>
+<input type="file" id="importFile" accept=".json,application/json" hidden>
+<script src="players.js"></script>
+<script src="logic.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
