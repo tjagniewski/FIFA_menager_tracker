@@ -1,9 +1,9 @@
 // FC Career Tracker – interfejs: zakładki, formularz meczu, statystyki i wykresy.
 // Dane trzymane są w localStorage tej przeglądarki; kopię zapasową robisz w zakładce Kadra.
 const KEY = 'fct-data-v1', DRAFT_KEY = 'fct-draft-v1';
-const C = { s1: '#3987e5', s2: '#d95926', s3: '#199e70', good: '#0ca30c', crit: '#d03b3b', draw: '#5c5b57', muted: '#898781', surface: '#1a1a19' };
+const C = { s1: '#e32636', s2: '#24d18f', s3: '#d4af37', good: '#24d18f', crit: '#e32636', draw: '#d4af37', muted: '#8c99a6', ink: '#dfe7ee', surface: '#10151b' }; // s1 = my, s2 = rywal lub porównanie
 const RES = { W: ['Z', 'zwycięstwo', C.good], D: ['R', 'remis', C.draw], L: ['P', 'porażka', C.crit] };
-const GCOL = { BR: C.muted, OBR: C.s1, POM: C.s3, NAP: C.s2 };
+const GCOL = { BR: C.muted, OBR: C.s2, POM: C.s3, NAP: C.s1 };
 const GNAME = { BR: 'Bramkarze', OBR: 'Obrońcy', POM: 'Pomocnicy', NAP: 'Napastnicy' };
 const COMPS = {
   all: ['Wszystkie rozgrywki', () => true],
@@ -25,7 +25,7 @@ const sum = (a, f) => a.reduce((t, x) => t + (f(x) || 0), 0);
 const range = (vals, lo, hi) => { const v = vals.filter(x => x != null); return [Math.min(lo, Math.floor(Math.min(...v, lo))), Math.max(hi, Math.ceil(Math.max(...v, hi)))]; };
 const surname = n => n.trim().split(/\s+/).pop();
 const byPos = (a, b) => (POS_IDX[a.pos] ?? 99) - (POS_IDX[b.pos] ?? 99) || a.role - b.role || a.name.localeCompare(b.name, 'pl');
-const P = id => db.players.find(p => p.id === id) || { id, name: '(usunięty)', pos: '?', role: 3 };
+const P = id => db.players.find(p => p.id === id) || { id, name: id ? '(usunięty)' : '—', pos: '?', role: 3 };
 const mLabel = m => `${m.opp} (${m.venue === 'A' ? 'W' : 'D'}) ${m.gf}:${m.ga}`;
 const order = (x, y) => y.start - x.start || (x.start ? (POS_IDX[P(x.id).pos] ?? 99) - (POS_IDX[P(y.id).pos] ?? 99) : x.on - y.on);
 
@@ -33,7 +33,7 @@ const order = (x, y) => y.start - x.start || (x.start ? (POS_IDX[P(x.id).pos] ??
 function load() {
   const raw = localStorage.getItem(KEY);
   if (raw) {
-    try { return JSON.parse(raw); } catch {
+    try { const d = JSON.parse(raw); d.matches.forEach(tidyScr); return d; } catch {
       localStorage.setItem(KEY + '-uszkodzone-' + Date.now(), raw);
       alert('Zapisane dane są uszkodzone – odłożyłem ich kopię w pamięci przeglądarki i zaczynam od zera.');
     }
@@ -71,22 +71,35 @@ function importRoster(silent) {
 }
 
 // ---------- renderowanie ----------
-const VIEWS = { dash: viewDash, add: viewForm, hist: viewHist, players: viewPlayers, squad: viewSquad };
-function go(t) { tab = t; render(); scrollTo(0, 0); }
+const VIEWS = { duel: viewDuel, dash: viewDash, add: viewForm, hist: viewHist, players: viewPlayers, squad: viewSquad };
+function go(t) { tab = t; render(); scrollTo(0, 0); const v = $('#view'); v.classList.remove('enter'); void v.offsetWidth; v.classList.add('enter'); countUp(v); }
 function render() {
-  $('#club').textContent = db.club;
+  $('#club').textContent = db.club; $('#crest').innerHTML = crest();
+  $('#clubSub').textContent = db.matches.length ? `Sezon ${db.matches.at(-1).season} · ${nM(db.matches.length)} w bazie · ${db.players.filter(p => p.active).length} zawodników w kadrze` : 'Tryb kariery EA FC';
+  statusBar();
   document.querySelectorAll('nav [data-tab]').forEach(b => { b.classList.toggle('on', b.dataset.tab === tab); b.setAttribute('aria-current', b.dataset.tab === tab ? 'page' : 'false'); });
-  $('nav [data-tab="add"]').textContent = draft.id ? 'Edycja meczu' : 'Dodaj mecz';
-  $('#filters').innerHTML = ['dash', 'hist', 'players'].includes(tab) ? filterBar() : '';
+  $('nav [data-tab="add"] span').textContent = draft.id ? 'Edycja meczu' : 'Dodaj mecz';
+  $('#filters').innerHTML = filterBar();
   $('#backup').innerHTML = backupNag();
   $('#view').innerHTML = VIEWS[tab]();
+  if (tab === 'dash') mountOrbit();
 }
+// Pasek nad zakładką: tytuł, skrót danych i filtry.
+const HEADS = { dash: ['Centrum dowodzenia', 'pulpit sezonu'], hist: ['Archiwum spotkań', 'historia meczów'], players: ['Squad matrix', 'statystyki zawodników'], duel: ['Pojedynek', 'kto jest lepszy'], squad: ['Kadra', 'zawodnicy i dane klubu'], add: ['Centrum meczowe', 'nowy mecz'] };
 function filterBar() {
-  const seasons = [...new Set(db.matches.map(m => m.season))];
+  const seasons = [...new Set(db.matches.map(m => m.season))], [a, b] = HEADS[tab];
   if (!seasons.includes(F.season)) F.season = 'all';
-  const opt = (v, l, cur) => `<option value="${esc(v)}"${v === cur ? ' selected' : ''}>${esc(l)}</option>`;
-  return `<label>Sezon <select data-filter="season">${opt('all', 'Wszystkie sezony', F.season)}${seasons.map(s => opt(s, s, F.season)).join('')}</select></label>
-    <label>Rozgrywki <select data-filter="comp">${Object.entries(COMPS).map(([k, [l]]) => opt(k, l, F.comp)).join('')}</select></label>`;
+  const title = `<h2>${a} ${SEP} ${tab === 'add' && draft.id ? 'edycja meczu' : b}</h2>`;
+  if (!['dash', 'hist', 'players', 'duel'].includes(tab)) return `<div>${title}</div>`;
+  const opt = (v, l, cur) => `<option value="${esc(v)}"${v === cur ? ' selected' : ''}>${esc(l)}</option>`, ms = filtered(), t = team(ms), here = db.matches.filter(m => F.season === 'all' || m.season === F.season);
+  const comps = Object.entries(COMPS).filter(([k]) => ['all', 'official', F.comp].includes(k) || here.some(m => m.type === k));
+  return `<div>${title}<p>${ms.length ? `Mecze: <b>${t.n}</b> · Bilans: <b>${t.W}-${t.D}-${t.L}</b> · Bramki: <b>${t.gf}:${t.ga}</b> · Punkty: <b>${t.pts}</b>` : 'Brak meczów w tym zakresie'}</p></div>
+    <div class="ctl">${comps.map(([k, [l]]) => `<button class="fchip${k === F.comp ? ' on' : ''}" data-act="comp" data-k="${k}" aria-pressed="${k === F.comp}">${k === 'all' ? 'Wszystkie' : k === 'official' ? 'Oficjalne' : esc(l)}</button>`).join('')}<select data-filter="season" aria-label="Sezon">${opt('all', 'Wszystkie sezony', F.season)}${seasons.map(s => opt(s, 'Sezon ' + s, F.season)).join('')}</select></div>`;
+}
+// Prawa strona nagłówka: tylko prawdziwy stan aplikacji.
+function statusBar() {
+  const n = db.matches.length - (db.backup?.n || 0), on = typeof cz !== 'undefined' && cz;
+  $('#status').innerHTML = `<span class="stat${on ? ' on' : ''}" data-t="${on ? 'Czytnik statystyk jest połączony' : 'Uruchom czytnik.cmd, żeby zczytywać statystyki z gry'}">Czytnik: <b>${on ? 'online' : 'offline'}</b></span><span class="stat${n > 0 ? ' wait' : ' on'}" data-t="${n > 0 ? 'Zrób eksport w zakładce Kadra' : 'Wszystkie mecze są w kopii'}">Kopia: <b>${n > 0 ? `${n} ${plural(n, 'nowy mecz', 'nowe mecze', 'nowych meczów')}` : 'aktualna'}</b></span>`;
 }
 const filtered = () => db.matches.filter(m => (F.season === 'all' || m.season === F.season) && COMPS[F.comp][1](m));
 function backupNag() {
@@ -183,60 +196,117 @@ function squadScatter(list) {
   return `<svg class="chart" viewBox="0 0 ${w} ${h}" role="img" aria-label="Mapa kadry: procent minut a średnia ocena">${g}</svg>${legend(Object.keys(GNAME).map(k => ({ name: GNAME[k], color: GCOL[k], type: 'dot' })))}`;
 }
 
+// ---------- elementy HUD ----------
+const SEP = '<i class="sl">//</i>';
+// Herb: plik z folderu herby/ → wycięty z ekranu gry → tarcza z inicjałami.
+const PLAIN_WORDS = new Set(['real', 'city', 'united', 'town', 'club', 'athletic', 'borussia', 'west', 'sporting', 'football', 'wanderers', 'albion', 'hove', 'forest', 'palace', 'villa']);
+const crestMemo = new Map();
+function crestSrc(name) {
+  if (crestMemo.has(name)) return crestMemo.get(name);
+  const words = s => plain(s).split(/\s+/).filter(w => w.length >= 4 && !PLAIN_WORDS.has(w)), mine = words(name);
+  let best = null, top = 0;
+  for (const [n, f] of Object.entries(window.HERBY || {})) {
+    const s = alike(name, n), kin = words(n).some(w => mine.some(q => q.slice(0, 4) === w.slice(0, 4)));
+    if ((kin || s >= 0.6) && s > top) { top = s; best = 'herby/' + encodeURIComponent(f); }
+  }
+  const own = db.crests?.[name], src = best || (own?.startsWith('data:image/') ? own : null);
+  crestMemo.set(name, src);
+  return src;
+}
+const initials = n => n.split(/\s+/).filter(w => !/^(afc|fc|cf|sc|as|the|de)$/i.test(w)).map(w => w[0]).join('').slice(0, 2).toUpperCase() || 'FC';
+const crest = (name = db.club) => { const s = crestSrc(name); return s ? `<img class="crest" src="${esc(s)}" alt="">` : `<svg class="crest" viewBox="0 0 64 72" aria-hidden="true"><path class="c1" d="M32 2 60 12v26c0 16-12 26-28 32C16 64 4 54 4 38V12z"/><path class="c2" d="M32 9 54 17v21c0 12-9 20-22 25C19 58 10 50 10 38V17z"/><text x="32" y="43">${esc(initials(name))}</text></svg>`; };
+// Twarz z gry (zapisuje ją czytnik przy pierwszym zczytaniu) albo siatka popiersia.
+const face = p => (p.face?.startsWith('data:image/') ? `<img src="${esc(p.face)}" alt="">` : `<svg viewBox="0 0 109 129" aria-hidden="true"><g class="wire"><path d="M54 14c17 0 27 12 27 31 0 12-3 22-8 29-5 8-12 13-19 13s-14-5-19-13c-5-7-8-17-8-29 0-19 10-31 27-31z"/><path d="M42 84v13c-14 4-30 8-36 32h96c-6-24-22-28-36-32V84M27 45h54M30 62h48M54 14v73M38 18c-6 22-5 46 4 66M70 18c6 22 5 46-4 66"/></g><text x="54" y="122">${esc(initials(p.name))}</text></svg>`);
+const avatar = (p, cls = '') => `<span class="av ${cls}${p.face ? '' : ' nof'}"${cls === 'big' && p.face ? ` style="--f:url(${esc(p.face)})"` : ''}>${face(p)}</span>`;
+const mini = p => (p.face ? avatar(p, 'xs') : '');
+function ring(v, label, text, color, tip) {
+  const c = 2 * Math.PI * 26;
+  return `<div class="ring" data-t="${esc(tip)}"><svg viewBox="0 0 64 64" aria-hidden="true"><circle class="rt" cx="32" cy="32" r="26"/>${v > 0 ? `<circle cx="32" cy="32" r="26" stroke="${color}" stroke-dasharray="${r1(c * Math.min(1, v))} ${r1(c)}" transform="rotate(-90 32 32)"/>` : ''}</svg><div><span>${label}</span><b data-cnt>${text}</b></div></div>`;
+}
+// Osie radaru: [nazwa, wartość, tekst wartości]; bramkarz i obrońcy mają czyste konta zamiast xG.
+const AXES = g => [['Ocena', s => s.avgR, fx], ['Gole / 90', s => s.g90, v => fx(v, 2)], ['Asysty / 90', s => s.a90, v => fx(v, 2)], ['Minuty', s => s.share, pct], ['MVP', s => s.motm, v => v],
+  ['BR', 'OBR'].includes(g) ? ['Czyste konta', s => s.csRate, pct] : ['xG / 90', s => s.xg90, v => fx(v, 2)]];
+// Zawodnik (czerwony) na tle średniej kadry albo rywala w pojedynku (zielony); 100% osi = najlepszy wynik w kadrze.
+function radar(s, list, other) {
+  const pool = list.filter(x => x.min >= 90 && x.avgR != null), g = GROUP[s.p.pos], ax = AXES(other && GROUP[other.p.pos] !== g ? 'POM' : g), R = 100, n = ax.length;
+  if (!pool.length || s.avgR == null || (other && other.avgR == null)) return '<p class="muted">Za mało danych na profil (min. 90 minut w kadrze).</p>';
+  const scale = ax.map(([l, f]) => { const v = pool.map(f), b = other ? f(other) : avg(v), top = Math.max(...v, f(s), b), lo = l === 'Ocena' ? 5 : 0, k = x => (top > lo ? clamp((x - lo) / (top - lo)) : 0); return { me: k(f(s)), b: k(b) }; });
+  const pt = (i, k) => { const a = -Math.PI / 2 + (i * 2 * Math.PI) / n; return [r1(190 + Math.cos(a) * R * k), r1(150 + Math.sin(a) * R * k)]; };
+  const poly = f => scale.map((x, i) => pt(i, f(x)).join(',')).join(' ');
+  const web = [0.25, 0.5, 0.75, 1].map(k => `<polygon class="web" points="${scale.map((_, i) => pt(i, k).join(',')).join(' ')}"/>`).join('') + scale.map((_, i) => `<path class="web" d="M190,150L${pt(i, 1).join(',')}"/>`).join('');
+  const labels = ax.map(([l, f, t], i) => { const [x, y] = pt(i, 1.2), a = Math.abs(x - 190) < 5 ? 'middle' : x > 190 ? 'start' : 'end', dy = i === 0 ? -12 : i === 3 ? 10 : -2; return `<text class="rl" x="${x}" y="${y + dy}" text-anchor="${a}">${l}</text><text class="rv" x="${x}" y="${y + dy + 17}" text-anchor="${a}">${t(f(s))}${other ? ` <tspan class="rv2">${t(f(other))}</tspan>` : ''}</text>`; }).join('');
+  const tip = ax.map(([l, f, t]) => `${l}: ${t(f(s))} (${other ? surname(other.p.name) : 'średnia kadry'} ${t(other ? f(other) : l === 'MVP' ? r1(avg(pool.map(f))) : avg(pool.map(f)))})`).join(' · ');
+  return `<figure class="radar"><svg viewBox="0 0 380 305" role="img" aria-label="Profil: ${esc(s.p.name)}. ${esc(tip)}" data-t="${esc(tip)}">${web}<polygon class="rb2" points="${poly(x => x.b)}"/><polygon class="rb1" points="${poly(x => x.me)}"/>${scale.map((x, i) => { const [a, b] = pt(i, x.me); return `<circle class="rd" cx="${a}" cy="${b}" r="4"/>`; }).join('')}${labels}</svg>${legend([{ name: surname(s.p.name), color: C.s1, type: 'dot' }, { name: other ? surname(other.p.name) : 'średnia kadry', color: C.s2, type: 'dot' }])}</figure>`;
+}
+// Hologram: postać w stożku światła nad projektorem.
+const projector = (p, side = '') => `<div class="proj ${side}"><div class="cone"></div>${avatar(p, 'big')}<svg class="platform" viewBox="0 0 600 130" aria-hidden="true"><ellipse cx="300" cy="65" rx="290" ry="56" class="p1"/><ellipse cx="300" cy="65" rx="250" ry="46" class="p2"/><ellipse cx="300" cy="65" rx="200" ry="35" class="p3"/><ellipse cx="300" cy="65" rx="140" ry="23" class="p4"/></svg></div>`;
+
+// Rankingi: klucz → [nazwa, wartość, format, czy tylko grający regularnie]
+const NXG = '<i class="nc">xG</i>';
+const RANKS = {
+  g: ['Strzelcy', s => s.g, v => v], a: ['Asystenci', s => s.a, v => v], ga: ['G+A', s => s.g + s.a, v => v], r: ['Oceny', s => s.avgR, v => fx(v, 2), true], val: ['Wartość', s => s.value, v => v],
+  mvp: ['MVP', s => s.motm, v => v], xg: [NXG, s => s.xg, fx], gxg: [`Gole − ${NXG}`, s => s.g - s.xg, v => sgn(v)], g90: ['Gole / 90', s => s.g90, v => fx(v, 2), true], min: ['Minuty', s => s.min, v => v],
+};
+function rankTable(list, regular, starId) {
+  const [label, key, f, reg] = RANKS[rank], top = list.filter(s => (!reg || regular(s)) && key(s) > 0).sort((a, b) => key(b) - key(a) || a.min - b.min).slice(0, 8), max = top.length ? key(top[0]) : 1;
+  const tabs = Object.entries(RANKS).map(([k, [l]]) => `<button class="fchip${k === rank ? ' on' : ''}" data-act="rank" data-k="${k}" aria-pressed="${k === rank}">${l}</button>`).join('');
+  const rows = top.map((s, i) => `<li class="${s.p.id === starId ? 'picked' : ''}" data-act="star" data-id="${s.p.id}"><i>${i + 1}</i>${avatar(s.p, 'sm')}<div><button class="link" data-act="star" data-id="${s.p.id}">${esc(s.p.name)}</button><span class="lbar"><i style="width:${r1((100 * key(s)) / max)}%"></i></span></div><small>${s.p.pos}<br>${nM(s.apps)}</small><b>${f(key(s))}</b></li>`).join('');
+  return `<div class="fchips">${tabs}</div>${rows ? `<ol class="ranks" aria-label="${label.replace(/<[^>]+>/g, '')}">${rows}</ol>` : '<p class="muted">Jeszcze nikt.</p>'}`;
+}
+// Jedenastka na boisku w perspektywie: rzędy od ataku do bramkarza, w rzędzie od lewej do prawej.
+const SIDE = { LB: 0, LWB: 0, LM: 0, LW: 0, RB: 2, RWB: 2, RM: 2, RW: 2 };
+function holoXI(rows) {
+  const Y = [15, 41, 66, 88], W = [52, 62, 78, 0];
+  const men = rows.flatMap((row, i) => [...row].sort((a, b) => (SIDE[a.p.pos] ?? 1) - (SIDE[b.p.pos] ?? 1)).map((s, k) => `<button class="man" style="left:${r1(50 + (row.length > 1 ? (k / (row.length - 1) - 0.5) * W[i] * (row.length === 2 ? 0.55 : 1) : 0))}%;top:${Y[i]}%" data-act="star" data-id="${s.p.id}" data-t="${esc(`${s.p.name} (${s.p.pos}) · ocena ${fx(s.avgR, 2)} · ${nM(s.apps)}`)}">${s.p.face ? avatar(s.p, 'md') : ''}<b class="${s.p.face ? 'chipr' : ''}">${fx(s.avgR)}</b><span>${esc(surname(s.p.name))}</span></button>`)).join('');
+  return `<div class="holo"><svg viewBox="0 0 400 380" preserveAspectRatio="none" aria-hidden="true"><defs><linearGradient id="tg" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#24d18f" stop-opacity=".03"/><stop offset="1" stop-color="#24d18f" stop-opacity=".2"/></linearGradient></defs><path class="slab" d="M8 368H392l-4 12H12z"/><path class="turf" d="M70 12H330L392 368H8z"/><path class="ln2" d="M40 182H360M139 12 134 60H266L261 12M112 368 121 308H279L288 368"/><ellipse class="ln2" cx="200" cy="182" rx="56" ry="34"/></svg>${men}</div>`;
+}
+
 // ---------- Pulpit ----------
 function viewDash() {
-  if (!db.players.length) return empty('Zacznij od kadry: wpisz zawodników w pliku <b>players.js</b> albo dodaj ich w zakładce Kadra.', 'squad', 'Przejdź do kadry');
+  if (!db.players.length) return empty('Zacznij od kadry: wpisz zawodników w pliku <b>players.js</b>, dodaj ich w zakładce Kadra albo wczytaj zapis gry.', 'squad', 'Przejdź do kadry');
   const ms = filtered();
   if (!ms.length) return empty('Brak meczów w wybranym zakresie – czas zagrać pierwszy mecz!', 'add', 'Dodaj mecz');
   const t = team(ms), last5 = team(ms.slice(-5)), st = streaks(ms), S = playerStats(ms, db.players), list = Object.values(S).filter(s => s.apps);
   const labels = ms.map(mLabel), totalMin = sum(ms, len), regular = s => s.min >= 0.3 * totalMin;
-  const link = s => `<button class="link" data-act="player" data-id="${s.p.id}">${esc(s.p.name)}</button>`;
+  const link = s => `${mini(s.p)}<button class="link" data-act="player" data-id="${s.p.id}">${esc(s.p.name)}</button>`;
   const mlink = m => `<button class="link" data-act="match" data-id="${m.id}">${esc(mLabel(m))}</button>`;
+  const shot = ms.filter(m => m.sh), sg = sum(shot, m => m.gf), ss = sum(shot, m => m.sh), up = last5.ppg >= t.ppg;
 
-  const up = last5.ppg >= t.ppg;
-  const hero = `<div class="hero"><span>Punkty na mecz</span><b>${fx(t.ppg, 2)}</b><small>${t.pts} pkt z ${t.n * 3} możliwych · ostatnie 5: ${fx(last5.ppg, 2)} <span class="trend ${up ? 'up' : 'down'}">${up ? '▲' : '▼'}</span></small></div>`;
-  const tiles = [
-    tile('Mecze', t.n),
-    tile('Bilans Z-R-P', `${t.W}-${t.D}-${t.L}`, `${pct(t.W / t.n)} zwycięstw`),
-    tile('Bramki', `${t.gf}:${t.ga}`, `różnica ${sgn(t.gf - t.ga, 0)}`),
-    tile('Czyste konta', t.cs, `${pct(t.cs / t.n)} meczów`),
-    tile('Posiadanie', t.poss == null ? '—' : Math.round(t.poss) + '%', 'średnio na mecz'),
-    tile('xG na mecz', `${fx(t.xg, 2)} – ${fx(t.xga, 2)}`, 'nasze – rywala'),
-    tile('Strzały na mecz', `${fx(t.sh)} – ${fx(t.sha)}`, 'nasze – rywala'),
-  ].join('');
-  const words = { W: ['zwycięstwo', 'zwycięstwa', 'zwycięstw'], D: ['remis', 'remisy', 'remisów'], L: ['porażka', 'porażki', 'porażek'] }[st.last];
-  const streak = `<ul class="facts"><li>Ostatnio: <b>${st.lastN} ${plural(st.lastN, ...words)}</b> z rzędu</li>
-    <li>Bez porażki: <b>${nM(st.unbeaten)}</b> z rzędu</li>
-    <li>Najdłuższa seria zwycięstw: <b>${st.bestWin}</b> · bez porażki: <b>${st.bestUnbeaten}</b></li></ul>`;
+  const scene = `<section class="scene"><canvas id="orbit" tabindex="0" role="img" aria-label="Orbita sezonu: ${nM(Math.min(45, ms.length))}. Strzałki w lewo i w prawo wybierają mecz, Enter otwiera raport."></canvas>
+    <div class="sc-l"><div class="mega"><b data-cnt>${fx(t.ppg, 2)}</b><span>punktów na mecz</span></div>
+      <dl class="kv"><div><dt>Bilans</dt><dd>${t.W}-${t.D}-${t.L}</dd></div><div><dt>Punkty</dt><dd><span data-cnt>${t.pts}</span><small> / ${t.n * 3}</small></dd></div><div><dt>Bramki</dt><dd>${t.gf}:${t.ga}</dd></div><div><dt>Ostatnie 5</dt><dd>${fx(last5.ppg, 2)} <span class="trend ${up ? 'up' : 'down'}">${up ? '▲' : '▼'}</span></dd></div></dl>
+      <div class="pills">${ms.slice(-10).map(resPill).join('')}</div></div>
+    <div class="sc-r">${ring((t.poss ?? 0) / 100, 'Posiadanie', t.poss == null ? '—' : Math.round(t.poss) + '%', C.s1, 'Średnie posiadanie piłki')}${ring(t.W / t.n, 'Zwycięstwa', pct(t.W / t.n), C.s2, `${t.W} z ${t.n} meczów`)}${ring(ss ? sg / ss : 0, 'Gole ze strzałów', ss ? pct(sg / ss) : '—', C.s1, `${sg} goli z ${ss} strzałów`)}${ring(t.cs / t.n, 'Czyste konta', pct(t.cs / t.n), C.s2, `${t.cs} z ${t.n} meczów`)}</div>
+    <div class="sc-b"><h2>Orbita sezonu</h2>${legend([{ name: 'nasze gole', color: C.s1, type: 'bar' }, { name: 'stracone', color: C.s2, type: 'bar' }, { name: 'obręcz: Z', color: C.good, type: 'dot' }, { name: 'R', color: C.draw, type: 'dot' }, { name: 'P', color: '#ff4d5c', type: 'dot' }])}<p class="muted">Przeciągnij, żeby obrócić. Kliknij herb, żeby otworzyć raport.</p></div></section>`;
 
-  const formC = chart({ w: 1180, h: 220, labels, min: 0, max: 3, step: 1, title: 'Forma drużyny',
-    series: [{ name: 'Średnia punktów z 5 meczów', data: roll(ms.map(pts)), color: C.s1, dots: true, dotColors: ms.map(m => RES[res(m)][2]), fmt: v => fx(v, 2) }],
-    legendItems: [{ name: 'średnia punktów z 5 meczów', color: C.s1 }, ...Object.values(RES).map(([, w, c]) => ({ name: w, color: c, type: 'dot' }))] });
+  // hologram: wybrany zawodnik, domyślnie najcenniejszy
+  const s1 = list.find(s => s.p.id === star) || [...list].sort((a, b) => (b.value ?? -1) - (a.value ?? -1) || b.min - a.min)[0];
+  const num1 = (v, l) => `<div><b data-cnt>${v}</b><span>${l}</span></div>`;
+  const hero = `<section class="hud-star">${projector(s1.p)}<div class="who"><h2>${esc(s1.p.name)}</h2><p>${POS.find(x => x[0] === s1.p.pos)?.[1] || s1.p.pos}${s1.p.age ? ` · ${s1.p.age} ${plural(s1.p.age, 'rok', 'lata', 'lat')}` : ''} · ${ROLES[s1.p.role] || ''}${s1.p.ovr ? ` · OVR ${s1.p.ovr}` : ''}</p>
+      <div class="nums">${num1(s1.g, 'Gole')}${num1(s1.a, 'Asysty')}${num1(s1.motm, 'MVP')}${num1(fx(s1.avgR, 2), 'Śr. ocena')}${num1(s1.value ?? '—', 'Wartość')}${num1(fx(s1.form), 'Forma')}</div>
+      <div class="form-actions"><button class="primary" data-act="player" data-id="${s1.p.id}">Karta zawodnika</button><button data-act="duelWith" data-id="${s1.p.id}">Pojedynek</button></div></div>${radar(s1, list)}</section>`;
+
+  const pair = (l, a, b, d) => `<tr><td class="num">${fx(a, d)}</td><td>${l}</td><td class="num">${fx(b, d)}</td></tr>`, L10 = ms.slice(-10);
+  const teamCard = `<section class="card"><h2>Bramki ${SEP} ostatnie ${L10.length}</h2>${chart({ w: 520, h: 210, labels: L10.map(mLabel), step: 2, title: 'Bramki w ostatnich meczach', series: [{ name: db.club, type: 'bar', color: C.s1, data: L10.map(m => m.gf), fmt: v => fx(v, 0) }, { name: 'rywale', type: 'bar', color: C.s2, data: L10.map(m => m.ga), fmt: v => fx(v, 0) }] })}
+    <table class="t vs"><thead><tr><th class="num">My</th><th></th><th>Rywale</th></tr></thead><tbody>${pair('Bramki na mecz', t.gf / t.n, t.ga / t.n, 2)}${pair('xG na mecz', t.xg, t.xga, 2)}${pair('Strzały na mecz', t.sh, t.sha, 1)}</tbody></table></section>`;
+  const lastCard = `<section class="card"><h2>Ostatni mecz</h2><button class="lastm" data-act="match" data-id="${ms.at(-1).id}">${board(ms.at(-1))}</button><h4 class="gap">Serie</h4><ul class="facts"><li>Teraz: <b>${nM(st.unbeaten)}</b> bez porażki</li><li>Rekord: <b>${nM(st.bestUnbeaten)}</b> bez porażki</li><li>Rekord: <b>${st.bestWin} ${plural(st.bestWin, 'zwycięstwo', 'zwycięstwa', 'zwycięstw')}</b> z rzędu</li></ul></section>`;
+
+  const formC = chart({ w: 860, h: 230, labels, min: 0, max: 3, step: 1, title: 'Forma drużyny',
+    series: [{ name: 'Średnia punktów z 5 meczów', data: roll(ms.map(pts)), color: C.ink, dots: true, dotColors: ms.map(m => RES[res(m)][2]), fmt: v => fx(v, 2), tips: roll(ms.map(pts)).map((v, i) => `${fx(v, 2)} · ${RES[res(ms[i])][1]}`) }],
+    legendItems: [{ name: 'średnia punktów z 5 meczów', color: C.ink }, ...Object.values(RES).map(([, w, c]) => ({ name: w, color: c, type: 'dot' }))] });
   const tr = ms.map(m => avg(apps(m).map(x => x.r))), [rlo, rhi] = range(tr, 5, 9);
-  const rateC = chart({ w: 1180, h: 200, labels, min: rlo, max: rhi, step: 1, title: 'Średnia ocena zespołu',
-    series: [{ name: 'Średnia ocena w meczu', data: tr, color: C.s1, dots: true, fmt: v => fx(v, 2) }, { name: 'Średnia z 5 meczów', data: roll(tr), color: C.s2, fmt: v => fx(v, 2) }] });
+  const rateC = chart({ w: 860, h: 230, labels, min: rlo, max: rhi, step: 1, title: 'Średnia ocena zespołu',
+    series: [{ name: 'Średnia ocena w meczu', data: tr, color: C.s1, dots: true, fmt: v => fx(v, 2) }, { name: 'Średnia z 5 meczów', data: roll(tr), color: C.ink, fmt: v => fx(v, 2) }] });
   const xm = ms.filter(m => m.xg != null && m.xga != null), xl = xm.map(mLabel);
-  const xC = (a, b, na, nb, title) => chart({ w: 580, h: 220, labels: xl, title,
-    series: [{ name: na, data: cum(xm.map(a)), color: C.s1, end: true, fmt: v => fx(v, 0) }, { name: nb, data: cum(xm.map(b)), color: C.s2, end: true }] });
-  const gfx = sum(xm, m => m.gf) - sum(xm, m => m.xg), gax = sum(xm, m => m.ga) - sum(xm, m => m.xga);
-  const noXg = '<p class="muted">Wpisuj xG w meczach, żeby zobaczyć ten wykres.</p>';
-  const atk = xm.length ? xC(m => m.gf, m => m.xg, 'Gole strzelone', 'xG', 'Gole a xG') + `<p class="note">Strzelamy <b>${fx(Math.abs(gfx))}</b> gola ${gfx >= 0 ? 'więcej' : 'mniej'} niż wynika z xG – ${gfx >= 0 ? 'wykańczamy ponad normę' : 'marnujemy sytuacje'}.</p>` : noXg;
-  const def = xm.length ? xC(m => m.ga, m => m.xga, 'Gole stracone', 'xG rywali', 'Stracone a xG rywali') + `<p class="note">Tracimy <b>${fx(Math.abs(gax))}</b> gola ${gax <= 0 ? 'mniej' : 'więcej'} niż wynika z xG rywali – ${gax <= 0 ? 'obrona i bramkarz ratują wynik' : 'rywale są skuteczniejsi, niż powinni'}.</p>` : noXg;
+  const xC = (a, b, na, nb, title, ca, cb) => chart({ w: 860, h: 250, labels: xl, title, series: [{ name: na, data: cum(xm.map(a)), color: ca, end: true, fmt: v => fx(v, 0) }, { name: nb, data: cum(xm.map(b)), color: cb, end: true }] });
+  const gfx = sum(xm, m => m.gf) - sum(xm, m => m.xg), gax = sum(xm, m => m.ga) - sum(xm, m => m.xga), noXg = '<p class="muted">Wpisuj xG w meczach albo używaj czytnika, żeby zobaczyć ten wykres.</p>';
+  const atk = xm.length ? xC(m => m.gf, m => m.xg, 'Gole strzelone', 'xG', 'Gole a xG', C.s1, C.ink) + `<p class="note">Strzelamy <b>${fx(Math.abs(gfx))}</b> gola ${gfx >= 0 ? 'więcej' : 'mniej'} niż wynika z xG – ${gfx >= 0 ? 'wykańczamy ponad normę' : 'marnujemy sytuacje'}.</p>` : noXg;
+  const def = xm.length ? xC(m => m.ga, m => m.xga, 'Gole stracone', 'xG rywali', 'Stracone a xG rywali', C.s2, C.ink) + `<p class="note">Tracimy <b>${fx(Math.abs(gax))}</b> gola ${gax <= 0 ? 'mniej' : 'więcej'} niż wynika z xG rywali – ${gax <= 0 ? 'obrona i bramkarz ratują wynik' : 'rywale są skuteczniejsi, niż powinni'}.</p>` : noXg;
 
-  const split = rows => `<table class="t"><thead><tr><th></th><th class="num">M</th><th class="num">Z-R-P</th><th class="num">Bramki</th><th class="num">Pkt/mecz</th><th class="num">xG/mecz</th><th class="num">Posiadanie</th></tr></thead><tbody>${rows.filter(r => r[1].length).map(([l, x]) => {
+  const split = rows => `<div class="scroll"><table class="t"><thead><tr><th></th><th class="num">M</th><th class="num">Z-R-P</th><th class="num">Bramki</th><th class="num">Pkt/mecz</th><th class="num">${NXG}/mecz</th><th class="num">Posiadanie</th></tr></thead><tbody>${rows.filter(r => r[1].length).map(([l, x]) => {
     const s = team(x);
     return `<tr><td>${l}</td><td class="num">${s.n}</td><td class="num">${s.W}-${s.D}-${s.L}</td><td class="num">${s.gf}:${s.ga}</td><td class="num">${fx(s.ppg, 2)}</td><td class="num">${fx(s.xg, 2)}</td><td class="num">${s.poss == null ? '—' : Math.round(s.poss) + '%'}</td></tr>`;
-  }).join('')}</tbody></table>`;
-
-  const lead = (title, key, f = v => v, ok = () => true) => {
-    const top = list.filter(s => ok(s) && key(s) > 0).sort((a, b) => key(b) - key(a) || a.min - b.min).slice(0, 3);
-    return `<div class="lead"><h4>${title}</h4>${top.length ? `<ol>${top.map((s, i) => `<li><i>${i + 1}.</i>${link(s)}<b>${f(key(s))}</b></li>`).join('')}</ol>` : '<p class="muted">—</p>'}</div>`;
-  };
-  const leaders = [
-    lead('Strzelcy', s => s.g), lead('Asystenci', s => s.a), lead('Kanadyjka (G+A)', s => s.g + s.a),
-    lead('Wartość dla klubu', s => s.value), lead('Średnia ocena', s => s.avgR, fx, regular), lead('MVP meczów', s => s.motm),
-    lead('Minuty', s => s.min), lead('Skuteczność (gole − xG)', s => s.g - s.xg, v => sgn(v)), lead('Gole na 90 min', s => s.g90, v => fx(v, 2), regular),
-  ].join('');
+  }).join('')}</tbody></table></div>`;
 
   const fl = list.filter(s => s.rs.length >= 6);
   const fBox = arr => (arr.length ? `<ul class="facts">${arr.map(s => `<li>${link(s)} ${spark(s.rs)} <span class="muted">ostatnie 5: <b>${fx(s.form)}</b> (średnia ${fx(s.avgR)})</span></li>`).join('')}</ul>`
@@ -244,9 +314,8 @@ function viewDash() {
   const hot = [...fl].sort((a, b) => b.formDelta - a.formDelta).filter(s => s.formDelta >= 0.25).slice(0, 4);
   const cold = [...fl].sort((a, b) => a.formDelta - b.formDelta).filter(s => s.formDelta <= -0.25).slice(0, 4);
   const rw = db.players.filter(p => p.active).map(p => [p, roleCheck(p, db.matches)]).filter(([, c]) => c && c.low).sort((a, b) => a[0].role - b[0].role || a[1].share - b[1].share);
-  const roleBox = rw.length ? `<ul class="facts">${rw.slice(0, 8).map(([p, c]) => `<li><span class="warn-ic">⚠</span> <button class="link" data-act="player" data-id="${p.id}">${esc(p.name)}</button> – ${ROLES[p.role]}: <b>${pct(c.share)}</b> minut <span class="muted">(rola oczekuje ok. ${pct(c.need)}+)</span></li>`).join('')}${rw.length > 8 ? `<li class="muted">…i jeszcze ${rw.length - 8} (pełny obraz w zakładce Zawodnicy → % minut)</li>` : ''}</ul>`
+  const roleBox = rw.length ? `<ul class="facts">${rw.slice(0, 6).map(([p, c]) => `<li><span class="warn-ic">⚠</span> <button class="link" data-act="player" data-id="${p.id}">${esc(p.name)}</button> – ${ROLES[p.role]}: <b>${pct(c.share)}</b> minut <span class="muted">(oczekuje ok. ${pct(c.need)}+)</span></li>`).join('')}${rw.length > 6 ? `<li class="muted">…i jeszcze ${rw.length - 6} (zakładka Zawodnicy → % minut)</li>` : ''}</ul>`
     : '<p class="muted">Wszyscy grają tyle, ile oczekuje ich rola (albo jest za mało meczów o punkty).</p>';
-  const pitch = `<div class="pitch">${bestXI(S, ms).map(row => `<div class="prow">${row.map(s => `<button class="pcard" data-act="player" data-id="${s.p.id}">${rBadge(s.avgR)}<span>${esc(surname(s.p.name))}</span><small>${s.p.pos}</small></button>`).join('') || '<span class="muted">—</span>'}</div>`).join('')}</div>`;
 
   const diff = m => m.gf - m.ga;
   const bigW = ms.filter(m => diff(m) > 0).sort((a, b) => diff(b) - diff(a) || b.gf - a.gf)[0];
@@ -254,43 +323,53 @@ function viewDash() {
   let bestP = null;
   const hats = [];
   for (const m of ms) for (const x of apps(m)) { if (x.r != null && (!bestP || x.r > bestP.x.r)) bestP = { x, m }; if (x.g >= 3) hats.push({ x, m }); }
-  const recs = `<ul class="facts"><li>Najwyższe zwycięstwo: ${bigW ? mlink(bigW) : '—'}</li>
-    <li>Najwyższa porażka: ${bigL ? mlink(bigL) : '—'}</li>
-    <li>Najlepszy występ: ${bestP ? `${esc(P(bestP.x.id).name)} ${rBadge(bestP.x.r)} · ${mlink(bestP.m)}` : '—'}</li>
-    <li>Hat-tricki: ${hats.length ? hats.map(x => `${esc(P(x.x.id).name)} (${x.x.g}) · ${mlink(x.m)}`).join(', ') : 'jeszcze żadnego'}</li></ul>`;
+  const recs = `<ul class="facts recs"><li><span>Najwyższe zwycięstwo</span>${bigW ? mlink(bigW) : '—'}</li><li><span>Najwyższa porażka</span>${bigL ? mlink(bigL) : '—'}</li>
+    <li><span>Najlepszy występ</span>${bestP ? `<div>${mini(P(bestP.x.id))}${esc(P(bestP.x.id).name)} ${rBadge(bestP.x.r)} ${mlink(bestP.m)}</div>` : '—'}</li>
+    <li><span>Hat-tricki</span>${hats.length ? `<div>${hats.slice(-4).reverse().map(x => `${esc(P(x.x.id).name)} (${x.x.g}) ${mlink(x.m)}`).join('<br>')}${hats.length > 4 ? `<br><span class="muted">…i ${hats.length - 4} wcześniej</span>` : ''}</div>` : 'jeszcze żadnego'}</li></ul>`;
 
-  const H = {};
-  for (const m of ms) (H[m.opp.toLowerCase()] ??= { name: m.opp, ms: [] }).ms.push(m);
-  const h2h = Object.values(H).sort((a, b) => b.ms.length - a.ms.length || a.name.localeCompare(b.name, 'pl')).slice(0, 12).map(x => {
+  const V = {};
+  for (const m of ms) (V[m.opp.toLowerCase()] ??= { name: m.opp, ms: [] }).ms.push(m);
+  const h2h = Object.values(V).sort((a, b) => b.ms.length - a.ms.length || a.name.localeCompare(b.name, 'pl')).slice(0, 12).map(x => {
     const s = team(x.ms);
-    return `<tr><td>${esc(x.name)}</td><td class="num">${s.n}</td><td class="num">${s.W}-${s.D}-${s.L}</td><td class="num">${s.gf}:${s.ga}</td><td class="num">${fx(s.ppg, 2)}</td><td>${x.ms.slice(-5).map(resPill).join('')}</td></tr>`;
+    return `<tr><td><span class="club">${crest(x.name)}${esc(x.name)}</span></td><td class="num">${s.n}</td><td class="num">${s.W}-${s.D}-${s.L}</td><td class="num">${s.gf}:${s.ga}</td><td class="num">${fx(s.ppg, 2)}</td><td>${x.ms.slice(-5).map(resPill).join('')}</td></tr>`;
   }).join('');
 
-  return `<section class="kpis">${hero}<div class="tiles">${tiles}</div></section>
+  return `${scene}
+  <div class="hud"><section class="card"><h2>Jedenastka ${SEP} ${F.season === 'all' ? 'wszech czasów' : 'sezonu'} <small>najlepsze średnie ocen, min. 30% minut</small></h2>${holoXI(bestXI(S, ms))}</section>${hero}<section class="card"><h2>Rankingi ${SEP} liderzy</h2>${rankTable(list, regular, s1.p.id)}</section></div>
+  <div class="grid3">${lastCard}${teamCard}<section class="card gold"><h2>Rekordy</h2>${recs}</section></div>
   <div class="grid2">
-    <section class="card"><h2>Ostatnie mecze</h2><div class="pills">${ms.slice(-10).map(resPill).join('')}</div>${streak}</section>
-    <section class="card"><h2>Rekordy</h2>${recs}</section>
+    <section class="card"><h2>Forma drużyny ${SEP} punkty <small>średnia z 5 ostatnich · kropka = wynik meczu</small></h2>${formC}</section>
+    <section class="card"><h2>Oceny ${SEP} zespół <small>średnia wszystkich, którzy zagrali</small></h2>${rateC}</section>
+    <section class="card"><h2>Atak ${SEP} gole a ${NXG} <small>narastająco</small></h2>${atk}</section>
+    <section class="card"><h2>Obrona ${SEP} stracone a ${NXG} rywali <small>narastająco</small></h2>${def}</section>
   </div>
-  <section class="card"><h2>Forma drużyny <small>średnia punktów z 5 ostatnich meczów · kropka = wynik meczu</small></h2>${formC}</section>
-  <section class="card"><h2>Średnia ocena zespołu <small>średnia ocen wszystkich, którzy zagrali</small></h2>${rateC}</section>
+  <div class="grid3">
+    <section class="card"><h2>W formie <small>ostatnie 5 ocen wyraźnie ponad średnią</small></h2>${fBox(hot)}</section>
+    <section class="card"><h2>Bez formy <small>ostatnie 5 ocen wyraźnie poniżej średniej</small></h2>${fBox(cold)}</section>
+    <section class="card"><h2>Czas gry a rola <small>ostatnie 10 meczów o punkty</small></h2>${roleBox}</section>
+  </div>
   <div class="grid2">
-    <section class="card"><h2>Atak: gole a xG <small>narastająco</small></h2>${atk}</section>
-    <section class="card"><h2>Obrona: stracone a xG rywali <small>narastająco</small></h2>${def}</section>
-  </div>
-  <div class="grid2">
-    <section class="card"><h2>Wg rozgrywek</h2>${split(Object.entries(TYPES).map(([k, l]) => [l, ms.filter(m => m.type === k)]))}</section>
-    <section class="card"><h2>Dom i wyjazd</h2>${split([['Dom', ms.filter(m => m.venue !== 'A')], ['Wyjazd', ms.filter(m => m.venue === 'A')]])}</section>
-  </div>
-  <section class="card"><h2>Liderzy</h2><div class="leaders">${leaders}</div></section>
-  <div class="grid2">
-    <section class="card"><h2>Jedenastka ${F.season === 'all' ? 'wszech czasów' : 'sezonu'} <small>4-3-3 · najwyższa średnia ocena · min. 30% minut</small></h2>${pitch}</section>
-    <div class="stack">
-      <section class="card"><h2>🔥 W formie <small>ostatnie 5 ocen wyraźnie powyżej średniej</small></h2>${fBox(hot)}</section>
-      <section class="card"><h2>🧊 Bez formy <small>ostatnie 5 ocen wyraźnie poniżej średniej</small></h2>${fBox(cold)}</section>
-      <section class="card"><h2>Czas gry a rola <small>ostatnie 10 meczów o punkty</small></h2>${roleBox}</section>
-    </div>
-  </div>
-  <section class="card"><h2>Bilans z rywalami</h2><div class="scroll"><table class="t"><thead><tr><th>Rywal</th><th class="num">M</th><th class="num">Z-R-P</th><th class="num">Bramki</th><th class="num">Pkt/mecz</th><th>Ostatnie</th></tr></thead><tbody>${h2h}</tbody></table></div></section>`;
+    <section class="card"><h2>Rozgrywki</h2>${split(Object.entries(TYPES).map(([k, l]) => [l, ms.filter(m => m.type === k)]))}<h4 class="gap">Dom i wyjazd</h4>${split([['Dom', ms.filter(m => m.venue !== 'A')], ['Wyjazd', ms.filter(m => m.venue === 'A')]])}</section>
+    <section class="card"><h2>Bilans z rywalami</h2><div class="scroll"><table class="t"><thead><tr><th>Rywal</th><th class="num">M</th><th class="num">Z-R-P</th><th class="num">Bramki</th><th class="num">Pkt/mecz</th><th>Ostatnie</th></tr></thead><tbody>${h2h}</tbody></table></div></section>
+  </div>`;
+}
+function mountOrbit() {
+  const cv = $('#orbit');
+  if (cv) orbitMount(cv, filtered().slice(-45).map(m => ({ id: m.id, gf: m.gf, ga: m.ga, res: res(m), logo: crestSrc(m.opp), abbr: initials(m.opp), label: esc(mLabel(m)), sub: `${TYPES[m.type]} · ${RES[res(m)][1]}${m.xg != null ? ` · xG ${fx(m.xg)} : ${fx(m.xga)}` : ''}` })), { logo: crestSrc(db.club), abbr: initials(db.club) });
+}
+
+// ---------- Pojedynek: dwóch zawodników obok siebie ----------
+function viewDuel() {
+  const ms = filtered(), S = playerStats(ms, db.players), list = Object.values(S).filter(s => s.apps && s.avgR != null).sort((a, b) => (b.value ?? -1) - (a.value ?? -1));
+  if (list.length < 2) return empty('Do pojedynku potrzeba dwóch zawodników z występami w wybranym zakresie.', 'add', 'Dodaj mecz');
+  const a = list.find(s => s.p.id === duel[0]) || list[0], b = list.find(s => s.p.id === duel[1] && s !== a) || list.find(s => s !== a && GROUP[s.p.pos] === GROUP[a.p.pos]) || list.find(s => s !== a);
+  duel = [a.p.id, b.p.id];
+  const pickr = (cur, i) => `<select data-duel="${i}" aria-label="${i ? 'Drugi' : 'Pierwszy'} zawodnik">${[...list].sort((x, y) => byPos(x.p, y.p)).map(s => `<option value="${s.p.id}"${s === cur ? ' selected' : ''}>${s.p.pos} ${esc(s.p.name)}</option>`).join('')}</select>`;
+  const rows = [['Wartość', s => s.value, v => v], ['Średnia ocena', s => s.avgR, v => fx(v, 2)], ['Forma', s => s.form, fx], ['Gole', s => s.g, v => v], ['Asysty', s => s.a, v => v], ['Gole + asysty na 90 min', s => s.ga90, v => fx(v, 2)], ['xG', s => s.xg, fx], ['MVP', s => s.motm, v => v], ['Czyste konta', s => s.cs, v => v], ['Minuty', s => s.min, v => v]];
+  let wa = 0, wb = 0;
+  const bars = rows.map(([l, f, t]) => { const x = f(a), y = f(b); if (x == null || y == null) return ''; if (x > y) wa++; else if (y > x) wb++; const m = Math.max(x, y) || 1; return `<div class="dr"><b class="${x > y ? 'win' : ''}">${t(x)}</b><span class="db l"><i style="width:${r1((100 * x) / m)}%"></i></span><em>${l}</em><span class="db"><i style="width:${r1((100 * y) / m)}%"></i></span><b class="${y > x ? 'win' : ''}">${t(y)}</b></div>`; }).join('');
+  const who = (s, i) => `<div class="fighter f${i}">${projector(s.p, i ? 'green' : '')}<h2>${esc(s.p.name)}</h2><p class="muted">${POS.find(x => x[0] === s.p.pos)?.[1] || s.p.pos}${s.p.ovr ? ` · OVR ${s.p.ovr}` : ''}</p>${pickr(s, i)}</div>`;
+  return `<section class="arena">${who(a, 0)}<div class="mid"><div class="vs0"><b>${wa}</b><span>${wa === wb ? 'remis' : `wygrywa ${esc(surname((wa > wb ? a : b).p.name))}`}</span><b>${wb}</b></div>${radar(a, list, b)}</div>${who(b, 1)}</section><section class="card"><h2>Porównanie ${SEP} ${nM(ms.length)} w zakresie</h2><div class="duel">${bars}</div></section>`;
 }
 
 // ---------- Dodaj / edytuj mecz ----------
@@ -322,7 +401,7 @@ function viewForm() {
       <td><input inputmode="decimal" data-ps="r" value="${v('r')}" placeholder="6,5" aria-label="Ocena" class="${String(p.r ?? '').trim() ? '' : 'need'}"></td></tr>`;
   }).join('');
   return `${dl('seasons', db.matches.map(m => m.season))}${dl('opps', db.matches.map(m => m.opp))}
-  <section class="card"><h2>${d.id ? 'Edycja meczu' : 'Nowy mecz'}</h2>
+  <section class="card"><h2>${d.id ? 'Edycja meczu' : 'Nowy mecz <button data-act="pickSave">Wczytaj z zapisu gry</button>'}</h2>
     <div class="form-grid">
       ${field('season', 'Sezon', 'list="seasons" placeholder="np. 2025/26"')}
       ${field('opp', 'Przeciwnik', 'list="opps" placeholder="nazwa drużyny"')}
@@ -333,8 +412,8 @@ function viewForm() {
     </div>
     <div class="form-grid stats">
       ${field('poss', 'Posiadanie %', 'type="number" min="0" max="100"')}
-      ${field('xg', 'xG', 'inputmode="decimal"')}
-      ${field('xga', 'xG rywala', 'inputmode="decimal"')}
+      ${field('xg', '<i class="nc">xG</i>', 'inputmode="decimal"')}
+      ${field('xga', '<i class="nc">xG</i> rywala', 'inputmode="decimal"')}
       ${field('sh', 'Strzały', 'type="number" min="0"')}
       ${field('sha', 'Strzały rywala', 'type="number" min="0"')}
     </div>
@@ -348,7 +427,7 @@ function viewForm() {
       <button data-act="addSub">Dodaj zmianę</button>
     </div></section>
   <section class="card"><h2>Statystyki zawodników <small>gole, asysty, kartki i xG domyślnie 0 · ocena z gry, np. 7,3</small></h2>
-    ${rows ? `<div class="scroll"><table class="t form-t"><thead><tr><th>Zawodnik</th><th class="num">Min</th><th>Gole</th><th>Asysty</th><th>ŻK</th><th>CK + minuta</th><th>xG</th><th>Ocena</th></tr></thead><tbody>${rows}</tbody></table></div>` : '<p class="muted">Najpierw wybierz wyjściową jedenastkę.</p>'}
+    ${rows ? `<div class="scroll"><table class="t form-t"><thead><tr><th>Zawodnik</th><th class="num">Min</th><th>Gole</th><th>Asysty</th><th>ŻK</th><th>CK + minuta</th><th><i class="nc">xG</i></th><th>Ocena</th></tr></thead><tbody>${rows}</tbody></table></div>` : '<p class="muted">Najpierw wybierz wyjściową jedenastkę.</p>'}
     <p class="warn" id="warn">${formWarnings()}</p>
   </section>
   <div class="form-actions"><button class="primary big" data-act="saveMatch">${d.id ? 'Zapisz zmiany' : 'Zapisz mecz'}</button><button data-act="resetForm">${d.id ? 'Anuluj edycję' : 'Wyczyść formularz'}</button></div>`;
@@ -400,13 +479,14 @@ function saveMatch() {
   if (!String(d.season).trim()) return flash('Wpisz sezon, np. 2025/26.');
   if (!d.opp.trim()) return flash('Wpisz nazwę przeciwnika.');
   if (!d.starters.length) return flash('Wybierz wyjściową jedenastkę.');
-  const m = { id: d.id || uid(), created: d.created || Date.now(), season: String(d.season).trim(), type: d.type, opp: d.opp.trim(), venue: d.venue,
+  const old = db.matches.find(x => x.id === d.id); // dane z zapisu gry i z czytnika zostają przy meczu
+  const m = { id: d.id || uid(), created: d.created || Date.now(), date: old?.date, comp: old?.comp, scr: old?.scr, season: String(d.season).trim(), type: d.type, opp: d.opp.trim(), venue: d.venue,
     gf: int(d.gf), ga: int(d.ga), et: !!d.et, poss: num(d.poss), xg: num(d.xg), xga: num(d.xga), sh: num(d.sh), sha: num(d.sha),
     starters: [...d.starters], subs: d.subs.map(s => ({ ...s })), ps: {} };
   const bad = [];
   for (const x of apps({ ...m, ps: d.ps })) {
     if (x.r != null && (x.r < 0 || x.r > 10)) bad.push(P(x.id).name);
-    m.ps[x.id] = { g: int(x.g), a: int(x.a), yc: int(x.yc), rc: !!x.rc, rcMin: x.rc ? num(d.ps[x.id]?.rcMin) : null, xg: Math.max(0, x.xg), r: x.r == null ? null : r1(x.r) };
+    m.ps[x.id] = { g: int(x.g), a: int(x.a), yc: int(x.yc), rc: !!x.rc, rcMin: x.rc ? num(d.ps[x.id]?.rcMin) : null, xg: Math.max(0, x.xg), r: x.r == null ? null : r1(x.r), scr: old?.ps[x.id]?.scr };
   }
   if (bad.length) return alert('Ocena musi być w zakresie 0–10: ' + bad.join(', '));
   if (m.poss != null && (m.poss < 0 || m.poss > 100)) return alert('Posiadanie piłki musi być w zakresie 0–100%.');
@@ -442,39 +522,61 @@ function delMatch(id) {
 function viewHist() {
   const ms = filtered();
   if (!ms.length) return empty('Brak meczów w wybranym zakresie.', 'add', 'Dodaj mecz');
-  const no = {}, cnt = {};
+  const no = {}, cnt = {}, cur = ms.find(m => m.id === pick) || ms.at(-1), dates = ms.some(m => m.date), seasons = F.season === 'all';
   for (const m of db.matches) no[m.id] = cnt[m.season] = (cnt[m.season] || 0) + 1;
   const rows = [...ms].reverse().map(m => {
     const A = apps(m), b = mvp(A);
-    return `<tr><td class="num muted">${no[m.id]}</td><td>${esc(m.season)}</td><td><span class="badge">${TYPES[m.type]}</span></td>
-      <td><button class="link" data-act="match" data-id="${m.id}">${esc(m.opp)}</button></td><td>${m.venue === 'A' ? 'wyjazd' : 'dom'}</td>
-      <td>${resPill(m)}<b class="num">${m.gf}:${m.ga}</b>${m.et ? ' <small class="muted">dogr.</small>' : ''}</td>
-      <td class="num">${m.poss == null ? '—' : m.poss + '%'}</td><td class="num">${fx(m.xg, 2)} – ${fx(m.xga, 2)}</td><td class="num">${m.sh ?? '—'} – ${m.sha ?? '—'}</td>
-      <td>${b ? `${esc(P(b).name)} ${rBadge(A.find(x => x.id === b).r)}` : '—'}</td>
-      <td class="acts"><button data-act="editMatch" data-id="${m.id}">Edytuj</button><button class="danger" data-act="delMatch" data-id="${m.id}">Usuń</button></td></tr>`;
+    return `<tr class="${m === cur ? 'picked' : ''}" data-act="pick" data-id="${m.id}"><td class="num muted">${no[m.id]}</td>${dates ? `<td>${m.date ? gDate(m.date) : '—'}</td>` : ''}${seasons ? `<td>${esc(m.season)}</td>` : ''}<td>${TYPES[m.type]}</td>
+      <td><span class="club">${crest(m.opp)}<button class="link" data-act="pick" data-id="${m.id}">${esc(m.opp)}</button></span> <span class="muted">(${m.venue === 'A' ? 'W' : 'D'})</span>${m.scr ? ' <span class="full" data-t="Pełne statystyki z czytnika">●</span>' : ''}</td>
+      <td class="num res">${m.gf} : ${m.ga}${m.et ? '<small class="muted"> d.</small>' : ''}</td><td class="num">${fx(m.xg)} : ${fx(m.xga)}</td>
+      <td>${b ? mini(P(b)) + esc(P(b).name) : '—'}</td><td>${resPill(m)}</td></tr>`;
   }).join('');
-  return `<section class="card"><h2>Historia meczów <small>${nM(ms.length)} · kliknij rywala, żeby zobaczyć szczegóły</small></h2><div class="scroll"><table class="t"><thead><tr><th class="num">#</th><th>Sezon</th><th>Rozgrywki</th><th>Rywal</th><th>Miejsce</th><th>Wynik</th><th class="num">Posiadanie</th><th class="num">xG</th><th class="num">Strzały</th><th>MVP</th><th></th></tr></thead><tbody>${rows}</tbody></table></div></section>`;
+  return `<div class="split2"><section class="card"><h2>Lista meczów ${SEP} wyniki <small>kliknij mecz, żeby zobaczyć raport</small></h2><div class="scroll"><table class="t pickable"><thead><tr><th class="num">#</th>${dates ? '<th>Data</th>' : ''}${seasons ? '<th>Sezon</th>' : ''}<th>Rozgrywki</th><th>Rywal</th><th class="num">Wynik</th><th class="num"><i class="nc">xG</i></th><th>MVP</th><th>Status</th></tr></thead><tbody>${rows}</tbody></table></div></section>
+    <section class="card report"><h2>Raport meczowy ${SEP} szczegóły</h2>${report(cur)}</section></div>`;
+}
+const cmpBar = (label, a, b, f) => (a == null || b == null ? '' : `<div class="cmp"><span>${f(a)}</span><div><em>${label}</em><div class="segbar"><i style="flex:${a}"></i><i style="flex:${b}"></i></div></div><span>${f(b)}</span></div>`);
+const cmpStats = m => cmpBar('Posiadanie', m.poss, m.poss == null ? null : 100 - m.poss, v => Math.round(v) + '%') + cmpBar('xG', m.xg, m.xga, v => fx(v, 2)) + cmpBar('Strzały', m.sh, m.sha, v => v)
+  + (m.scr?.t.str ? cmpBar('Strzały celne', m.scr.t.str[0][1], m.scr.t.str[1][1], v => v) : '') + (m.scr?.t.pdn ? cmpBar('Celne podania', m.scr.t.pdn[0][1], m.scr.t.pdn[1][1], v => v) : '');
+// Tablica wyniku: gospodarz z lewej.
+function board(m) {
+  const home = m.venue !== 'A', [l, r] = home ? [[db.club, m.gf], [m.opp, m.ga]] : [[m.opp, m.ga], [db.club, m.gf]];
+  return `<div class="board ${res(m)}"><small>${TYPES[m.type]} · ${esc(m.season)}${m.date ? ` · ${gDate(m.date)}` : ''} · ${home ? 'u siebie' : 'na wyjeździe'}${m.et ? ' · dogrywka' : ''}</small><div class="score"><span>${esc(l[0])}${crest(l[0])}</span><b>${l[1]} : ${r[1]}</b><span>${crest(r[0])}${esc(r[0])}</span></div></div>`;
+}
+// Oś czasu z zakładki „Wydarzenia” (tylko mecze z czytnika): nasze zdarzenia nad osią, rywala pod nią.
+function timeline(m) {
+  const ev = m.scr?.ev;
+  if (!ev?.length) return '';
+  const T = Math.max(len(m), ...ev.map(e => e.m)), X = e => 14 + (572 * Math.min(T, e.m)) / T, NAME = { g: 'gol', s: 'zmiana', y: 'żółta kartka', r: 'czerwona kartka' }, txt = e => `${e.m}${e.dod ? '+' + e.dod : ''}' ${NAME[e.t]}: ${e.n}${e.off ? ` za ${e.off}` : ''}`;
+  const mark = e => { const x = r1(X(e)), y = e.me ? 26 : 54; return `<g data-t="${esc(txt(e))}" class="ev ${e.t} ${e.me ? 'me' : ''}"><path d="M${x},40V${y}"/>${e.t === 'g' ? `<circle cx="${x}" cy="${y}" r="8"/><circle class="in" cx="${x}" cy="${y}" r="3"/>` : e.t === 's' ? `<path class="ar" d="M${x - 5},${y + 2}l5,-6 5,6M${x - 5},${y + 7}l5,-6 5,6"/>` : `<rect x="${x - 4}" y="${y - 6}" width="8" height="12" rx="1.5"/>`}</g>`; };
+  return `<section class="tline"><h4>Przebieg meczu</h4><svg viewBox="0 0 600 84" role="img" aria-label="${esc(ev.map(txt).join(', '))}"><path class="ax" d="M14,40H586"/>${[0, 45, 90, ...(T > 91 ? [120] : [])].filter(v => v <= T).map(v => `<text x="${r1(14 + (572 * v) / T)}" y="80">${v}'</text>`).join('')}${ev.map(mark).join('')}</svg>
+    <ul class="facts evs">${ev.filter(e => e.t !== 's').map(e => `<li><b>${e.m}${e.dod ? '+' + e.dod : ''}'</b> <i class="evd ${e.me ? 'me' : ''}"></i>${esc(e.id ? P(e.id).name : e.n)} <span class="muted">${NAME[e.t]}${e.me ? '' : `, ${esc(m.opp)}`}</span></li>`).join('')}</ul></section>`;
+}
+function report(m) {
+  const A = apps(m), b = A.find(x => x.id === mvp(A)), name = x => `<button class="link" data-act="player" data-id="${x.id}">${esc(P(x.id).name)}</button>`;
+  const who = (k, l) => { const v = A.filter(x => x[k]).sort((x, y) => y[k] - x[k]); return `<div><h4>${l}</h4>${v.length ? `<ul class="facts">${v.map(x => `<li>${name(x)}${x[k] > 1 ? ` <b>×${x[k]}</b>` : ''}</li>`).join('')}</ul>` : '<p class="muted">—</p>'}</div>`; };
+  const book = A.filter(x => x.yc || x.rc), st = cmpStats(m);
+  return `${board(m)}<div class="rep2">${who('g', 'Strzelcy')}${who('a', 'Asysty')}<div><h4>MVP</h4>${b ? `<ul class="facts"><li>${name(b)} ${rBadge(b.r)}</li></ul>` : '<p class="muted">—</p>'}${book.length ? `<h4>Kartki</h4><ul class="facts">${book.map(x => `<li>${name(x)} ${cards(x)}</li>`).join('')}</ul>` : ''}</div></div>
+    ${timeline(m)}${st ? `<div class="cmps"><div class="cmp-h"><span>${esc(db.club)}</span><span>${esc(m.opp)}</span></div>${st}</div>` : '<p class="muted">Brak statystyk drużynowych – dopiszesz je przez „Edytuj”.</p>'}
+    <div class="dlg-actions"><button class="danger" data-act="delMatch" data-id="${m.id}">Usuń</button><button data-act="editMatch" data-id="${m.id}">Edytuj</button><button class="primary" data-act="match" data-id="${m.id}">Pełny raport</button></div>`;
 }
 function matchDialog(id) {
   const m = db.matches.find(x => x.id === id);
   if (!m) return;
-  const A = apps(m).sort(order), best = mvp(A), end = len(m), home = m.venue !== 'A';
-  const [lt, rt] = home ? [[db.club, m.gf], [m.opp, m.ga]] : [[m.opp, m.ga], [db.club, m.gf]];
-  const cmp = (label, a, b, f) => (a == null || b == null ? '' : `<div class="cmp"><span>${f(a)}</span><div><em>${label}</em><div class="segbar"><i style="flex:${a}"></i><i style="flex:${b}"></i></div></div><span>${f(b)}</span></div>`);
-  const stats = cmp('Posiadanie', m.poss, m.poss == null ? null : 100 - m.poss, v => Math.round(v) + '%') + cmp('xG', m.xg, m.xga, v => fx(v, 2)) + cmp('Strzały', m.sh, m.sha, v => v);
-  const rows = A.map(x => `<tr><td><span class="pos">${P(x.id).pos}</span><button class="link" data-act="player" data-id="${x.id}">${esc(P(x.id).name)}</button>${x.id === best ? ' <span class="star" title="Najwyższa ocena meczu">★</span>' : ''}</td>
-    <td>${x.start ? '' : `<i class="sin">▲</i> ${x.on}' `}${x.off < end ? `<i class="sout">▼</i> ${x.off}'` : ''}</td><td class="num">${x.min}'</td><td class="num">${x.g || ''}</td><td class="num">${x.a || ''}</td><td>${cards(x)}</td><td class="num">${x.xg ? fx(x.xg, 2) : ''}</td><td class="num">${rBadge(x.r)}</td></tr>`).join('');
-  openDlg(`<header class="dlg-h"><div><span class="badge">${TYPES[m.type]}</span> <span class="muted">${esc(m.season)} · ${home ? 'u siebie' : 'na wyjeździe'}${m.et ? ' · dogrywka' : ''}</span></div><button class="x" data-act="close" aria-label="Zamknij">✕</button></header>
-    <div class="score"><span>${esc(lt[0])}</span><b>${lt[1]} : ${rt[1]}</b><span>${esc(rt[0])}</span></div>
+  const A = apps(m).sort(order), best = mvp(A), end = len(m), stats = cmpStats(m);
+  const rows = A.map(x => `<tr><td><span class="pos">${P(x.id).pos}</span>${mini(P(x.id))}<button class="link" data-act="player" data-id="${x.id}">${esc(P(x.id).name)}</button>${x.id === best ? ' <span class="star" title="Najwyższa ocena meczu">★</span>' : ''}</td>
+    <td>${x.start ? '' : `<i class="sin">▲</i> ${x.on}' `}${x.off < end ? `<i class="sout">▼</i> ${x.off}'` : ''}</td><td class="num">${x.min}'</td><td class="num">${x.g || ''}</td><td class="num">${x.a || ''}</td><td>${cards(x)}</td><td class="num">${x.xg ? fx(x.xg, 2) : ''}</td><td class="num">${rBadge(x.r)}</td>${m.scr ? `<td>${m.ps[x.id]?.scr ? `<button data-act="perf" data-m="${m.id}" data-id="${x.id}">Szczegóły</button>` : ''}</td>` : ''}</tr>`).join('');
+  openDlg(`<header class="dlg-h"><h3>Raport meczowy</h3><button class="x" data-act="close" aria-label="Zamknij">✕</button></header>
+    ${board(m)}
     ${stats ? `<div class="cmps"><div class="cmp-h"><span>${esc(db.club)}</span><span>${esc(m.opp)}</span></div>${stats}</div>` : ''}
-    <div class="scroll"><table class="t"><thead><tr><th>Zawodnik</th><th>Zmiany</th><th class="num">Min</th><th class="num">G</th><th class="num">A</th><th>Kartki</th><th class="num">xG</th><th class="num">Ocena</th></tr></thead><tbody>${rows}</tbody></table></div>
+    <div class="scroll"><table class="t"><thead><tr><th>Zawodnik</th><th>Zmiany</th><th class="num">Min</th><th class="num">G</th><th class="num">A</th><th>Kartki</th><th class="num"><i class="nc">xG</i></th><th class="num">Ocena</th>${m.scr ? '<th></th>' : ''}</tr></thead><tbody>${rows}</tbody></table></div>
+    ${timeline(m)}${teamStats(m)}
     <div class="dlg-actions"><button data-act="editMatch" data-id="${m.id}">Edytuj mecz</button><button class="danger" data-act="delMatch" data-id="${m.id}">Usuń</button></div>`);
 }
 
 // ---------- Zawodnicy ----------
 // [klucz, nagłówek, wartość do sortowania, komórka (opcjonalnie), podpowiedź]
 const COLS = [
-  ['name', 'Zawodnik', s => s.p.name.toLowerCase(), s => `<button class="link" data-act="player" data-id="${s.p.id}">${esc(s.p.name)}</button>${s.p.active ? '' : ' <span class="tag">odszedł</span>'}`],
+  ['name', 'Zawodnik', s => s.p.name.toLowerCase(), s => `${mini(s.p)}<button class="link" data-act="player" data-id="${s.p.id}">${esc(s.p.name)}</button>${s.p.active ? '' : ' <span class="tag">odszedł</span>'}`],
   ['pos', 'Poz.', s => POS_IDX[s.p.pos] ?? 99, s => s.p.pos],
   ['age', 'Wiek', s => s.p.age],
   ['role', 'Rola', s => s.p.role, s => ROLES[s.p.role] || '?'],
@@ -485,8 +587,8 @@ const COLS = [
   ['a', 'A', s => s.a, null, 'Asysty'],
   ['g90', 'G/90', s => s.g90, s => (s.min ? fx(s.g90, 2) : '—'), 'Gole na 90 minut'],
   ['ga90', 'G+A/90', s => s.ga90, s => (s.min ? fx(s.ga90, 2) : '—'), 'Gole + asysty na 90 minut'],
-  ['xg', 'xG', s => s.xg, s => fx(s.xg), 'Suma xG'],
-  ['gxg', 'G−xG', s => s.g - s.xg, s => (s.apps ? sgn(s.g - s.xg) : '—'), 'Gole ponad xG (skuteczność)'],
+  ['xg', '<i class="nc">xG</i>', s => s.xg, s => fx(s.xg), 'Suma xG'],
+  ['gxg', 'G−<i class="nc">xG</i>', s => s.g - s.xg, s => (s.apps ? sgn(s.g - s.xg) : '—'), 'Gole ponad xG (skuteczność)'],
   ['avgR', 'Ocena', s => s.avgR, s => rBadge(s.avgR), 'Średnia ocena meczowa'],
   ['form', 'Forma', s => s.form, formCell, 'Ostatnie 10 ocen; liczba = średnia z 5 ostatnich, strzałka = zmiana względem średniej'],
   ['cs', 'Cz. konta', s => s.cs, null, 'Czyste konta (min. 60 minut na boisku)'],
@@ -494,6 +596,8 @@ const COLS = [
   ['cards', 'Kartki', s => s.yc + 3 * s.rc, s => `${s.yc} / ${s.rc}`, 'Żółte / czerwone'],
   ['value', 'Wartość', s => s.value, s => meter(s.value), 'Wartość dla klubu 0–100: ocena 55%, % minut 25%, liczby względem pozycji 20% (od 90 minut)'],
 ];
+// Karta kolekcjonerska: złota od wartości 70, szkarłatna od 50.
+const pCard = s => { const p = s.p, st = (v, l) => `<span><b>${v}</b>${l}</span>`; return `<button class="hcard ${s.value >= 70 ? 'gold' : s.value >= 50 ? 'red' : ''}${s.apps ? '' : ' idle'}" data-act="player" data-id="${p.id}"><span class="hc-in"><span class="hc-top"><b>${s.value ?? '—'}</b><i>${p.pos}</i>${p.ovr ? `<small>OVR ${p.ovr}</small>` : ''}</span>${crest()}${avatar(p, 'onc')}<strong>${esc(p.name)}</strong><span class="hc-st">${st(s.g, 'gole')}${st(s.a, 'asysty')}${st(fx(s.avgR), 'ocena')}${st(s.min, 'minuty')}</span><span class="hc-f">${s.rs.length > 1 ? spark(s.rs) : ''}<em>${ROLES[p.role] || ''}${p.active ? '' : ' · odszedł'}</em></span></span></button>`; };
 const isNum = c => !['name', 'pos', 'role'].includes(c[0]);
 function viewPlayers() {
   const ms = filtered(), S = playerStats(ms, db.players), list = Object.values(S).filter(s => s.apps || s.p.active);
@@ -504,15 +608,17 @@ function viewPlayers() {
     if (x == null || y == null) return x == null && y == null ? byPos(a.p, b.p) : x == null ? 1 : -1;
     return (x > y ? 1 : x < y ? -1 : 0) * sort.dir || byPos(a.p, b.p);
   });
+  const modes = `<div class="fchips">${[['cards', 'Karty'], ['table', 'Tabela']].map(([k, l]) => `<button class="fchip${cardsOn === (k === 'cards') ? ' on' : ''}" data-act="mode" data-k="${k}" aria-pressed="${cardsOn === (k === 'cards')}">${l}</button>`).join('')}${cardsOn ? `<span class="muted">sortuj:</span>${[['value', 'Wartość'], ['avgR', 'Ocena'], ['form', 'Forma'], ['g', 'Gole'], ['a', 'Asysty'], ['min', 'Minuty']].map(([k, l]) => `<button class="fchip${sort.key === k ? ' on' : ''}" data-act="sortBy" data-k="${k}" aria-pressed="${sort.key === k}">${l}</button>`).join('')}` : ''}</div>`;
+  if (cardsOn) return `${modes}<div class="hcards">${list.map(pCard).join('')}</div><section class="card"><h2>Mapa kadry ${SEP} minuty a ocena <small>linie: 50% minut i średnia kadry · kliknij zawodnika</small></h2>${squadScatter(list)}</section>`;
   const head = COLS.map(c => `<th class="${isNum(c) ? 'num' : ''}"${c[4] ? ` title="${esc(c[4])}"` : ''}><button class="th${sort.key === c[0] ? ' on' : ''}" data-act="sort" data-k="${c[0]}">${c[1]}${sort.key === c[0] ? (sort.dir > 0 ? ' ▲' : ' ▼') : ''}</button></th>`).join('');
   const rows = list.map(s => `<tr class="${s.apps ? '' : 'idle'}">${COLS.map(c => `<td class="${isNum(c) ? 'num' : ''}">${c[3] ? c[3](s) : c[2](s) ?? '—'}</td>`).join('')}</tr>`).join('');
-  return `<section class="card"><h2>Mapa kadry <small>% minut a średnia ocena · linie: 50% minut i średnia kadry · kliknij zawodnika</small></h2>${squadScatter(list)}</section>
-  <section class="card"><h2>Statystyki zawodników <small>${nM(ms.length)} w zakresie · kliknij nagłówek, żeby sortować</small></h2><div class="scroll"><table class="t players"><thead><tr>${head}</tr></thead><tbody>${rows}</tbody></table></div></section>`;
+  return `${modes}<section class="card"><h2>Lista zawodników ${SEP} sezon <small>${nM(ms.length)} w zakresie · kliknij nagłówek, żeby sortować</small></h2><div class="scroll"><table class="t players"><thead><tr>${head}</tr></thead><tbody>${rows}</tbody></table></div></section>
+  <section class="card"><h2>Mapa kadry ${SEP} minuty a ocena <small>% minut a średnia ocena · linie: 50% minut i średnia kadry · kliknij zawodnika</small></h2>${squadScatter(list)}</section>`;
 }
 function playerDialog(id) {
   const p = P(id), ms = filtered(), s = playerStats(ms, db.players)[id], t = team(ms), rc = roleCheck(p, db.matches);
   if (!s) return;
-  const head = `<header class="dlg-h"><div><h3>${esc(p.name)}</h3><span class="muted">${p.pos} · ${POS.find(x => x[0] === p.pos)?.[1] || ''} · ${p.age ? `${p.age} ${plural(p.age, 'rok', 'lata', 'lat')}` : 'wiek ?'} · rola: ${ROLES[p.role]}${p.active ? '' : ' · odszedł z klubu'}</span></div><button class="x" data-act="close" aria-label="Zamknij">✕</button></header>`;
+  const head = `<header class="dlg-h"><div class="withf">${avatar(p, 'lg')}<div><h3>${esc(p.name)}</h3><span class="muted">${p.pos} · ${POS.find(x => x[0] === p.pos)?.[1] || ''} · ${p.age ? `${p.age} ${plural(p.age, 'rok', 'lata', 'lat')}` : 'wiek ?'} · rola: ${ROLES[p.role]}${p.ovr ? ` · OVR ${p.ovr}` : ''}${p.active ? '' : ' · odszedł z klubu'}</span><br><button data-act="duelWith" data-id="${p.id}">Pojedynek z innym</button></div></div><button class="x" data-act="close" aria-label="Zamknij">✕</button></header>`;
   const role = rc ? `<p class="callout">${rc.low ? '<span class="warn-ic">⚠</span>' : '<span class="trend up">✓</span>'} Czas gry w ostatnich ${nM(rc.n)} o punkty: <b>${pct(rc.share)}</b>. Rola <b>${ROLES[p.role]}</b> oczekuje ok. ${pct(rc.need)}+${rc.low ? ' – ryzyko spadku morale.' : '.'}</p>` : '';
   if (!s.apps) return openDlg(head + role + '<p class="muted">Brak występów w wybranym zakresie (sezon / rozgrywki).</p>');
   const labels = ms.map(mLabel), log = i => s.log[i];
@@ -522,7 +628,7 @@ function playerDialog(id) {
     tile('Mecze', s.apps, `${s.starts} od pierwszej minuty`),
     tile('Minuty', s.min, `${pct(s.share)} możliwych`),
     tile('Gole / asysty', `${s.g} / ${s.a}`, `${fx(s.ga90, 2)} G+A na 90 min`),
-    tile('xG', fx(s.xg), `gole − xG: ${sgn(s.g - s.xg)}`),
+    tile('<i class="nc">xG</i>', fx(s.xg), `gole − xG: ${sgn(s.g - s.xg)}`),
     tile('Średnia ocena', fx(s.avgR), `średnia drużyny ${fx(teamR)}`),
     tile('Forma', fx(s.form), 'średnia 5 ostatnich ocen'),
     tile('MVP / czyste konta', `${s.motm} / ${s.cs}`),
@@ -537,7 +643,7 @@ function playerDialog(id) {
   let k = 0;
   const rRoll = rData.map(v => (v == null ? null : rr[k++])), [lo, hi] = range(rData, 5, 9);
   const cR = chart({ w: 900, h: 200, labels, min: lo, max: hi, step: 1, title: 'Oceny meczowe',
-    series: [{ name: 'Ocena', data: rData, color: C.s1, dots: true }, { name: 'Średnia z 5 występów', data: rRoll, color: C.s2, fmt: v => fx(v, 2) }] });
+    series: [{ name: 'Ocena', data: rData, color: C.s1, dots: true }, { name: 'Średnia z 5 występów', data: rRoll, color: C.ink, fmt: v => fx(v, 2) }] });
   const cM = chart({ w: 900, h: 150, labels, min: 0, max: ms.some(m => m.et) ? 120 : 90, step: 30, title: 'Minuty w meczach',
     series: [{ name: 'Minuty', type: 'bar', color: C.s1, data: ms.map((m, i) => log(i)?.min ?? null), colors: ms.map((m, i) => (log(i)?.start ? C.s1 : C.s2)),
       tips: ms.map((m, i) => (log(i) ? `${log(i).min}' ${log(i).start ? 'od pierwszej minuty' : `z ławki od ${log(i).on}'`}` : 'nie grał')) }],
@@ -545,19 +651,20 @@ function playerDialog(id) {
   const cG = s.g + s.a + s.xg > 0 ? chart({ w: 900, h: 150, labels, step: 1, title: 'Gole, asysty i xG', series: [
     { name: 'Gole', type: 'bar', color: C.s1, data: ms.map((m, i) => log(i)?.g ?? null), fmt: v => fx(v, 0) },
     { name: 'Asysty', type: 'bar', color: C.s2, data: ms.map((m, i) => log(i)?.a ?? null), fmt: v => fx(v, 0) },
-    { name: 'xG', color: C.s3, dots: true, data: ms.map((m, i) => log(i)?.xg ?? null), fmt: v => fx(v, 2) }] }) : '';
+    { name: 'xG', color: C.ink, dots: true, data: ms.map((m, i) => log(i)?.xg ?? null), fmt: v => fx(v, 2) }] }) : '';
   const comp = Object.entries(TYPES).map(([key, l]) => {
     const x = playerStats(ms.filter(m => m.type === key), [p])[id];
     return x.apps ? `<tr><td>${l}</td><td class="num">${x.apps}</td><td class="num">${x.min}</td><td class="num">${x.g}</td><td class="num">${x.a}</td><td class="num">${fx(x.ga90, 2)}</td><td class="num">${rBadge(x.avgR)}</td></tr>` : '';
   }).join('');
   const rows = ms.map((m, i) => [m, log(i)]).filter(([, x]) => x).reverse().map(([m, x]) => `<tr><td><button class="link" data-act="match" data-id="${m.id}">${esc(mLabel(m))}</button> <span class="muted">${TYPES[m.type]}</span></td><td class="num">${x.min}'${x.start ? '' : ' <small class="muted">(z ławki)</small>'}</td><td class="num">${x.g || ''}</td><td class="num">${x.a || ''}</td><td>${cards(x)}</td><td class="num">${x.xg ? fx(x.xg, 2) : ''}</td><td class="num">${rBadge(x.r)}${x.motm ? ' <span class="star" title="Najwyższa ocena meczu">★</span>' : ''}</td></tr>`).join('');
-  openDlg(`${head}<div class="tiles">${tiles}</div>${role}
+  openDlg(`${head}<div class="prof">${radar(s, Object.values(playerStats(ms, db.players)).filter(x => x.apps))}<div class="tiles">${tiles}</div></div>${role}
     <section><h2>Wpływ na wyniki</h2>${impact}</section>
+    ${detailStats(ms, id)}
     <section><h2>Oceny <small>forma = średnia z 5 ostatnich występów</small></h2>${cR}</section>
     <section><h2>Minuty</h2>${cM}</section>
-    ${cG ? `<section><h2>Gole, asysty i xG</h2>${cG}</section>` : ''}
+    ${cG ? `<section><h2>Gole, asysty i <i class="nc">xG</i></h2>${cG}</section>` : ''}
     <section><h2>Wg rozgrywek</h2><table class="t"><thead><tr><th></th><th class="num">Mecze</th><th class="num">Minuty</th><th class="num">G</th><th class="num">A</th><th class="num">G+A/90</th><th class="num">Ocena</th></tr></thead><tbody>${comp}</tbody></table></section>
-    <section><h2>Mecze</h2><div class="scroll"><table class="t"><thead><tr><th>Mecz</th><th class="num">Min</th><th class="num">G</th><th class="num">A</th><th>Kartki</th><th class="num">xG</th><th class="num">Ocena</th></tr></thead><tbody>${rows}</tbody></table></div></section>`);
+    <section><h2>Mecze</h2><div class="scroll"><table class="t"><thead><tr><th>Mecz</th><th class="num">Min</th><th class="num">G</th><th class="num">A</th><th>Kartki</th><th class="num"><i class="nc">xG</i></th><th class="num">Ocena</th></tr></thead><tbody>${rows}</tbody></table></div></section>`);
 }
 
 // ---------- Kadra ----------
@@ -584,7 +691,9 @@ function viewSquad() {
     <section class="card"><h2>Klub i dane</h2>
       <label class="fld"><span>Nazwa klubu</span><input id="clubName" value="${esc(db.club)}"></label>
       <p class="note">Dane zapisują się w tej przeglądarce na tym komputerze. Ostatnia kopia zapasowa: <b>${backup}</b>.</p>
-      <div class="form-actions"><button data-act="export">Eksportuj kopię (.json)</button><button data-act="import">Importuj kopię</button></div></section>
+      <div class="form-actions"><button data-act="export">Eksportuj kopię (.json)</button><button data-act="import">Importuj kopię</button></div>
+      <p class="note">FC 24 na PC: mecze, składy, gole i oceny wczytasz prosto z zapisu kariery – najnowszy plik <b>ManagerCareer…</b> z folderu <b>Dokumenty\\FC 24\\settings</b>. Plik gry jest tylko czytany.</p>
+      <div class="form-actions"><button class="primary" data-act="pickSave">Wczytaj z zapisu gry</button></div></section>
   </div>
   <section class="card"><h2>Kadra <small>${db.players.filter(p => p.active).length} aktywnych · zmiany zapisują się od razu · zawodnika z występami nie da się usunąć, tylko oznaczyć, że odszedł</small></h2>
     ${rows ? `<div class="scroll"><table class="t squad"><thead><tr><th>Zawodnik</th><th>Poz.</th><th>Wiek</th><th>Rola</th><th class="num">Mecze</th><th></th></tr></thead><tbody>${rows}</tbody></table></div>` : '<p class="muted">Pusto. Dodaj zawodników powyżej albo wpisz ich w players.js.</p>'}
@@ -625,6 +734,76 @@ function ageUp() {
   if (!confirm('Nowy sezon: zwiększyć wiek wszystkich aktywnych zawodników o 1 rok?')) return;
   db.players.forEach(p => { if (p.active && p.age) p.age++; });
   persist(); render(); flash('Wiek zaktualizowany.');
+}
+
+// ---------- import z zapisu gry (save.js) ----------
+let imp = null; // { save, pairs, map } – otwarty podgląd importu
+const gDate = d => `${d % 100}.${String(Math.floor(d / 100) % 100).padStart(2, '0')}.${Math.floor(d / 10000)}`;
+async function openSave(file) {
+  try {
+    const save = parseSave(await file.arrayBuffer()), pairs = pairGames(save, db.matches);
+    imp = { save, pairs, map: mapPlayers(pairs, db.players) };
+    saveDialog();
+  } catch (e) { alert('Nie udało się odczytać zapisu gry: ' + e.message); }
+}
+function saveDialog() {
+  const { save, pairs, map } = imp, fresh = save.games.filter(g => !pairs.has(g)), cmp = compareSave(save, pairs, map);
+  const name = id => esc(P(id).name), free = db.players.filter(p => !Object.values(map).includes(p.id)).sort(byPos);
+  const lost = [...new Set(save.games.flatMap(g => g.log).map(e => e.pid))].filter(pid => !map[pid]);
+  const rows = fresh.map(g => `<tr><td><input type="checkbox" data-imp="${save.games.indexOf(g)}"${g.log.length >= 11 ? ' checked' : ''} aria-label="Importuj mecz: ${esc(g.opp)}"></td><td>${gDate(g.date)}</td><td><span class="badge">${TYPES[g.type]}</span></td><td>${esc(g.opp)}</td><td>${g.venue === 'A' ? 'wyjazd' : 'dom'}</td><td class="num"><b>${g.gf}:${g.ga}</b></td><td>${g.log.length >= 11 ? `skład, minuty, gole i oceny (${g.log.length})` : '<span class="warn-ic">⚠</span> tylko wynik'}</td></tr>`).join('');
+  const who = lost.map(pid => {
+    const seen = save.games.flatMap(g => g.log.filter(e => e.pid === pid).map(e => `${g.opp}: ${e.pos}, ocena ${fx(e.r)}`));
+    return `<tr><td>${esc(save.names[pid] || `Zawodnik ${pid}`)}<br><small class="muted">${esc(seen.slice(-2).join(' · '))}</small></td><td><select data-who="${pid}" aria-label="Kto to jest?"><option value="">wybierz…</option><option value="new"${free.length ? '' : ' selected'}>+ dodaj do kadry</option><option value="skip">pomiń</option>${free.map(p => `<option value="${p.id}">${p.pos} ${esc(p.name)}</option>`).join('')}</select></td></tr>`;
+  }).join('');
+  const K = { apps: 'występy', g: 'gole', a: 'asysty', yc: 'żółte kartki', rc: 'czerwone kartki' };
+  const diff = [
+    ...cmp.sums.map(x => [name(x.id), `${TYPES[x.type]} – ${K[x.k]} w sezonie`, x.app, x.game]),
+    ...cmp.minutes.map(x => [name(x.id), `${esc(mLabel(x.m))} – minuty`, x.app, x.game]),
+    ...cmp.ratings.map(x => [name(x.id), `${esc(mLabel(x.m))} – ocena`, fx(x.app), fx(x.game)]),
+  ].map(([a, b, c, d]) => `<tr><td>${a}</td><td>${b}</td><td class="num">${c}</td><td class="num"><b>${d}</b></td></tr>`).join('');
+  const strange = !pairs.size && db.matches.some(m => m.season === save.season);
+  openDlg(`<header class="dlg-h"><div><h3>Zapis gry: ${esc(save.club)}</h3><span class="muted">sezon ${esc(save.season)} · stan na ${gDate(save.date)} · ${nM(save.games.length)} w zapisie, ${pairs.size} już w aplikacji</span></div><button class="x" data-act="close" aria-label="Zamknij">✕</button></header>
+    ${strange ? '<p class="callout"><span class="warn-ic">⚠</span> Żaden mecz z tego sezonu nie pasuje do wpisanych – sprawdź, czy to zapis właściwej kariery.</p>' : ''}
+    <section><h2>Nowe mecze</h2>${rows ? `<div class="scroll"><table class="t"><thead><tr><th></th><th>Data</th><th>Rozgrywki</th><th>Rywal</th><th>Miejsce</th><th class="num">Wynik</th><th>Co jest w zapisie</th></tr></thead><tbody>${rows}</tbody></table></div><p class="note">Składy i oceny gra trzyma tylko dla 5 ostatnich meczów w każdych rozgrywkach. Posiadania, strzałów i xG w zapisie nie ma – wpiszesz je przez „Edytuj”.</p>` : '<p class="muted">Wszystkie mecze z zapisu masz już w aplikacji.</p>'}</section>
+    ${who ? `<section><h2>Kto to jest? <small>nie udało się dopasować samemu</small></h2><table class="t"><tbody>${who}</tbody></table></section>` : ''}
+    <section><h2>Różnice w Twoich wpisach <small>import niczego tu nie zmienia</small></h2>${diff ? `<div class="scroll"><table class="t"><thead><tr><th>Zawodnik</th><th>Co</th><th class="num">U Ciebie</th><th class="num">W grze</th></tr></thead><tbody>${diff}</tbody></table></div>` : '<p class="muted">Brak różnic w porównywalnych danych.</p>'}</section>
+    <div class="dlg-actions"><button class="primary" data-act="importSave">${rows ? 'Importuj zaznaczone' : 'Zapamiętaj powiązania'}</button><button data-act="close">Anuluj</button></div>`);
+}
+function importSave() {
+  const { save, pairs } = imp, map = { ...imp.map }, who = [...document.querySelectorAll('[data-who]')];
+  if (who.some(s => !s.value)) return flash('Wskaż, kim są niedopasowani zawodnicy (albo wybierz „pomiń”).');
+  const picked = who.map(s => s.value).filter(v => v !== 'new' && v !== 'skip');
+  if (new Set(picked).size !== picked.length) return flash('Ten sam zawodnik jest wybrany dwa razy.');
+  const before = JSON.stringify(db), games = [...document.querySelectorAll('[data-imp]:checked')].map(c => save.games[c.dataset.imp]);
+  for (const s of who) {
+    const pid = s.dataset.who;
+    if (s.value === 'new') {
+      const id = uid(), pos = save.games.flatMap(g => g.log).findLast(e => e.pid === +pid).pos;
+      db.players.push({ id, name: save.names[pid] || `Zawodnik ${pid}`, pos, age: null, role: 3, active: true, added: Date.now() });
+      map[pid] = id;
+    } else if (s.value !== 'skip') map[pid] = s.value;
+  }
+  const r = applyImport(save, pairs, map, games, before);
+  if (!r) return;
+  imp = null; $('#dlg').close(); F.season = save.season; go('hist');
+  flash(r.fresh.size ? `Zaimportowano ${nM(r.fresh.size)} ✓` : 'Powiązania z grą zapisane ✓');
+  if (r.open.size) alert('Uzupełnij ręcznie asysty i kartki (gra podaje tylko sumy sezonu, a z nich nie da się ich tu jednoznacznie przypisać):\n\n' + [...r.open].map(g => `• ${g.opp} ${g.gf}:${g.ga} (${gDate(g.date)})`).join('\n'));
+}
+// Dopisuje mecze z zapisu gry do bazy; before = stan do przywrócenia, gdyby zapis się nie udał (wtedy zwraca null).
+function applyImport(save, pairs, map, games, before) {
+  for (const [pid, id] of Object.entries(map)) { const p = db.players.find(x => x.id === id); if (p) p.gid = +pid; }
+  for (const [g, m] of pairs) { m.date = g.date; m.comp = g.comp; }
+  const fresh = new Map(games.map(g => [g, { id: uid(), created: Date.now(), ...buildMatch(g, map, save.season) }]));
+  const open = fillFromTotals(save, fresh, pairs, map, db.snap);
+  for (const m of fresh.values()) {
+    const i = db.matches.findIndex(x => x.date > m.date);
+    if (i < 0) db.matches.push(m); else { m.created = db.matches[i].created - 1; db.matches.splice(i, 0, m); }
+  }
+  // Punkt odniesienia dla asyst i kartek przesuwamy tylko wtedy, gdy żaden mecz nie został pominięty.
+  if (save.games.length === pairs.size + fresh.size && save.date >= (db.snap?.date || 0)) db.snap = snapshot(save);
+  if (!persist()) { db = JSON.parse(before); return null; }
+  if (draft.id === null && !dirty()) dropDraft();
+  return { fresh, open };
 }
 
 // ---------- okno, podpowiedzi, komunikaty ----------
@@ -674,12 +853,20 @@ const ACT = {
   delSub: el => { draft.subs.splice(+el.dataset.i, 1); saveDraft(); render(); },
   resetForm: () => { if (dirty() && !confirm(draft.id ? 'Porzucić zmiany w tym meczu?' : 'Wyczyścić formularz?')) return; dropDraft(); render(); },
   match: el => matchDialog(el.dataset.id),
+  comp: el => { F.comp = el.dataset.k; render(); },
+  rank: el => { rank = el.dataset.k; render(); },
+  duelWith: el => { duel = [el.dataset.id]; $('#dlg').close(); go('duel'); },
+  mode: el => { cardsOn = el.dataset.k === 'cards'; render(); },
+  sortBy: el => { sort = { key: el.dataset.k, dir: -1 }; render(); },
+  star: el => { star = el.dataset.id; render(); countUp($('.hud-star')); },
+  pick: el => { if (innerWidth <= 1360) return matchDialog(el.dataset.id); pick = el.dataset.id; render(); },
   player: el => playerDialog(el.dataset.id),
   editMatch: el => editMatch(el.dataset.id),
   delMatch: el => delMatch(el.dataset.id),
   sort: el => { const k = el.dataset.k; sort = sort.key === k ? { key: k, dir: -sort.dir } : { key: k, dir: ['name', 'pos', 'role', 'age'].includes(k) ? 1 : -1 }; render(); },
   export: exportData,
   import: () => $('#importFile').click(),
+  pickSave: () => $('#saveFile').click(), importSave,
   roster: () => { importRoster(false); render(); },
   toggleActive: el => { const p = P(el.closest('tr').dataset.id); p.active = !p.active; persist(); render(); },
   delPlayer: el => {
@@ -706,12 +893,14 @@ document.addEventListener('input', e => {
 document.addEventListener('change', e => {
   const el = e.target, d = el.dataset;
   if (d.filter) { F[d.filter] = el.value; render(); }
+  else if (d.duel) { duel[d.duel] = el.value; render(); }
   else if (d.pf) {
     const p = P(el.closest('tr').dataset.id);
     p[d.pf] = d.pf === 'name' ? el.value.trim() || p.name : d.pf === 'pos' ? el.value : int(el.value) || null;
     persist();
-  } else if (el.id === 'clubName') { db.club = el.value.trim() || 'Mój klub'; persist(); $('#club').textContent = db.club; }
+  } else if (el.id === 'clubName') { db.club = el.value.trim() || 'Mój klub'; persist(); crestMemo.clear(); $('#club').textContent = db.club; $('#crest').innerHTML = crest(); }
   else if (el.id === 'importFile' && el.files[0]) { importData(el.files[0]); el.value = ''; }
+  else if (el.id === 'saveFile' && el.files[0]) { openSave(el.files[0]); el.value = ''; }
 });
 document.addEventListener('keydown', e => {
   const el = e.target;
@@ -742,9 +931,12 @@ document.addEventListener('scroll', hideTip, true);
 // ---------- start ----------
 let db = load();
 if (!db.players.length) importRoster(true);
-let draft = loadDraft(), tab = 'dash', sort = { key: 'value', dir: -1 };
+let draft = loadDraft(), tab = 'dash', sort = { key: 'value', dir: -1 }, star = null, rank = 'g', pick = null, duel = [], cardsOn = true; // star = zawodnik na pulpicie, pick = mecz w raporcie
 const F = { season: db.matches.at(-1)?.season ?? 'all', comp: 'all' };
 $('#dlg').addEventListener('click', e => { if (e.target === e.currentTarget) e.currentTarget.close(); });
 $('#dlg').addEventListener('close', hideTip);
 navigator.storage?.persist?.().catch(() => {}); // prośba, by przeglądarka nie czyściła danych przy braku miejsca
 render();
+if (db.matches.length) boot(crest(), [`${nM(db.matches.length)} w bazie`, `${db.players.length} ${plural(db.players.length, 'zawodnik', 'zawodników', 'zawodników')}`, `sezon ${esc(db.matches.at(-1).season)}`]);
+countUp($('#view'));
+document.fonts?.ready.then(() => orbitDraw()); // podpisy na orbicie właściwą czcionką

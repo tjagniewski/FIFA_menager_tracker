@@ -19,6 +19,42 @@
 
 Każdy mecz otworzysz, poprawisz albo usuniesz w zakładce **Historia**.
 
+## Import z zapisu gry (FC 24 na PC)
+
+Zamiast przepisywać mecz: zapisz karierę w grze, kliknij **Wczytaj z zapisu gry** (zakładka „Dodaj mecz” albo „Kadra”) i wskaż najnowszy plik `ManagerCareer…` z folderu `Dokumenty\FC 24\settings`. Gra nie jest modyfikowana, plik jest tylko czytany w przeglądarce.
+
+- **Wczyta się samo:** data, rywal, wynik, rozgrywki, skład, zmiany, minuty, gole i oceny. Mecze, które już masz, nie zdublują się ani nie zostaną nadpisane.
+- **Asysty i kartki** gra trzyma tylko jako sumy sezonu. Import przypisze je do meczu, gdy wynika to z różnicy względem poprzedniego importu; w pozostałych przypadkach powie, które mecze uzupełnić.
+- **Posiadanie, strzały i xG** – nie ma ich w zapisie, wpisujesz je przez „Edytuj”.
+- Składy i oceny są w zapisie tylko dla **5 ostatnich meczów w każdych rozgrywkach**, więc importuj regularnie, najlepiej po każdym meczu.
+- Okno importu pokazuje też różnice między Twoimi wpisami a grą.
+
+## Czytnik statystyk z ekranu (FC 24 na PC, polska wersja)
+
+Wszystkie statystyki meczu i zawodników bez przepisywania:
+
+1. Przed wejściem w statystyki uruchom **`czytnik.cmd`** (dwuklik) i wróć do gry.
+2. Po meczu przejdź przez zakładki **statystyk meczu** i **Analizy występu** swoich zawodników. Nie przewijaj list w dół. Działają dwa sposoby naraz:
+   - **sam** – zatrzymaj się na ekranie około sekundy; krótki dźwięk oznacza odczytany ekran,
+   - **na klawisz F9** – zrzut robi się od razu, z wyższym dźwiękiem, i możesz iść dalej. Niski, długi dźwięk: na zrzucie nie widać statystyk. Inny klawisz: `czytnik.cmd -Klawisz F8`.
+3. **Zapisz karierę** w grze.
+4. Otwórz `index.html`. Na górze pojawi się odczytany mecz i lista zawodników z brakującymi zakładkami. Kliknij **Zapisz mecz**.
+
+Aplikacja sama pobierze z zapisu gry skład, minuty i gole, dopisze statystyki z ekranów, a potem **skasuje zrzuty**. Kasowany jest tylko folder `zrzuty`. Komuś brakuje zakładki? Wróć w grze na ten ekran, także po zapisaniu meczu, i kliknij „Zapisz mecz” jeszcze raz – brakujące dane się dopiszą. Ekran, którego liczby się nie zgadzają, zostaje i jest wypisany do powtórki. Gdy zamkniesz czytnik przed zapisaniem meczu, zrzuty wrócą po ponownym uruchomieniu.
+
+- **Przy pierwszym zczytaniu** zawodnika zapisuje się też jego twarz z gry i OVR, a przy nieznanym rywalu jego herb.
+- **Zakładka Wydarzenia** daje oś czasu meczu oraz dokładne pary i minuty zmian.
+- **W oknie meczu:** pełne statystyki obu drużyn, mapy posiadania, strzałów i odbiorów; przycisk **Szczegóły** przy zawodniku.
+- **W karcie zawodnika:** sumy i skuteczność z wielu meczów oraz wspólna mapa ustawiania się.
+- Mapki są przybliżone: przy kilku strzałach z tego samego miejsca punktów bywa mniej niż strzałów. Liczby w tabelach są dokładne.
+- Gotowe zrzuty (np. ze Steama) wczytasz poleceniem `powershell -ExecutionPolicy Bypass -File czytnik.ps1 -Zrodlo "folder ze zrzutami"`; oryginały zostają.
+
+Czytnik tylko patrzy na ekran: niczego nie klika i nie zagląda do pamięci gry. Rozmawia wyłącznie z aplikacją na tym komputerze.
+
+## Herby i czcionki
+
+Herby leżą w folderze `herby/` (tylko lokalnie, git go pomija, bo to znaki zastrzeżone). Brakujący herb dodasz sam: wrzuć PNG do folderu i dopisz wiersz w `herby/herby.js`. Czcionki Rajdhani i Barlow są w `fonts/` na licencji OFL.
+
 ## Co liczy aplikacja
 
 Wszystko filtrujesz sezonem i rozgrywkami (np. „Oficjalne” = bez towarzyskich).

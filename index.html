@@ -8,17 +8,20 @@
 </head>
 <body>
 <header class="top">
-  <h1>⚽ <span id="club"></span><small>Career Tracker</small></h1>
+  <div class="brand"><span id="crest"></span><div><h1><span id="club"></span> <i class="sl">//</i> Career Tracker</h1><p id="clubSub"></p></div></div>
+  <div id="status"></div>
   <nav>
-    <button data-act="tab" data-tab="dash">Pulpit</button>
-    <button data-act="tab" data-tab="add">Dodaj mecz</button>
-    <button data-act="tab" data-tab="hist">Historia</button>
-    <button data-act="tab" data-tab="players">Zawodnicy</button>
-    <button data-act="tab" data-tab="squad">Kadra</button>
+    <button data-act="tab" data-tab="dash"><span>Pulpit</span></button>
+    <button data-act="tab" data-tab="hist"><span>Historia</span></button>
+    <button data-act="tab" data-tab="players"><span>Zawodnicy</span></button>
+    <button data-act="tab" data-tab="duel"><span>Pojedynek</span></button>
+    <button data-act="tab" data-tab="squad"><span>Kadra</span></button>
+    <button data-act="tab" data-tab="add"><span>Dodaj mecz</span></button>
   </nav>
 </header>
 <main>
   <div id="backup"></div>
+  <div id="reader"></div>
   <div id="filters"></div>
   <div id="view"></div>
 </main>
@@ -26,8 +29,14 @@
 <div id="tip" role="tooltip" hidden></div>
 <div id="toast" role="status" hidden></div>
 <input type="file" id="importFile" accept=".json,application/json" hidden>
+<input type="file" id="saveFile" hidden>
 <script src="players.js"></script>
 <script src="logic.js"></script>
+<script src="save.js"></script>
+<script src="ekran.js"></script>
+<script src="herby/herby.js"></script>
+<script src="holo.js"></script>
 <script src="app.js"></script>
+<script src="odczyt.js"></script>
 </body>
 </html>
